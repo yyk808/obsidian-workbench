@@ -4,7 +4,7 @@
     {
       "id": "remote-blog",
       "name": "同步原稿并远程构建",
-      "description": "将授权稿件的发布副本同步到私有主仓库的 .blog/notes，触发构建验证。图片直传图床。",
+      "description": "图片直传图床。稿件有变化时推送到私有仓库，触发 GitHub Actions。启用自动部署后，构建通过就会更新线上博客和彩蛋。",
       "cwd": ".",
       "steps": [
         {
