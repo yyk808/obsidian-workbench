@@ -1,0 +1,141 @@
+{
+  "version": 2,
+  "actions": [
+    {
+      "id": "remote-blog",
+      "name": "同步原稿并远程构建",
+      "description": "将授权稿件的发布副本同步到私有主仓库的 .blog/notes，触发构建验证。图片直传图床。",
+      "cwd": ".",
+      "steps": [
+        {
+          "kind": "publication",
+          "phase": "source"
+        },
+        {
+          "kind": "process",
+          "label": "推送至私有 GitHub 仓库",
+          "program": "node",
+          "args": [
+            ".workbench/scripts/push-sources.mjs"
+          ]
+        }
+      ],
+      "confirm": true
+    },
+    {
+      "id": "generate-blog",
+      "name": "本地构建博客",
+      "description": "增量生成文章并构建本地站点，不上传图片或部署。",
+      "cwd": "30 Release/32 Hugo",
+      "steps": [
+        {
+          "kind": "publication",
+          "phase": "local"
+        },
+        {
+          "kind": "process",
+          "label": "构建 Hugo 站点",
+          "program": "node",
+          "args": [
+            "../../.workbench/scripts/build-blog.mjs"
+          ]
+        }
+      ],
+      "confirm": false
+    },
+    {
+      "id": "deploy-blog",
+      "name": "构建并部署博客",
+      "description": "可直接运行。增量生成、准备图床、构建站点并部署至 Cloudflare。",
+      "cwd": "30 Release/32 Hugo",
+      "steps": [
+        {
+          "kind": "publication",
+          "phase": "prepare"
+        },
+        {
+          "kind": "process",
+          "label": "构建 Hugo 站点",
+          "program": "node",
+          "args": [
+            "../../.workbench/scripts/build-blog.mjs"
+          ]
+        },
+        {
+          "kind": "process",
+          "label": "同步彩蛋到 Cloudflare KV",
+          "program": "node",
+          "args": [
+            "../../.workbench/scripts/deploy-blog.mjs",
+            "catalog"
+          ]
+        },
+        {
+          "kind": "process",
+          "label": "部署 Worker 与公开站点",
+          "program": "node",
+          "args": [
+            "../../.workbench/scripts/deploy-blog.mjs",
+            "worker"
+          ]
+        },
+        {
+          "kind": "publication",
+          "phase": "complete"
+        }
+      ],
+      "confirm": true
+    },
+    {
+      "id": "build-blog",
+      "name": "构建 Hugo 站点",
+      "description": "只强制构建 Hugo，不读取笔记。日常请用“本地构建博客”。",
+      "cwd": "30 Release/32 Hugo",
+      "steps": [
+        {
+          "kind": "process",
+          "program": "hugo",
+          "args": []
+        }
+      ],
+      "confirm": false
+    },
+    {
+      "id": "check-blog",
+      "name": "检查博客变更",
+      "description": "查看私有仓库中博客源码、稿件副本和构建流程的变更。",
+      "cwd": ".",
+      "steps": [
+        {
+          "kind": "process",
+          "program": "git",
+          "args": [
+            "status",
+            "--short",
+            "--",
+            ".blog",
+            ".github/workflows/blog.yml"
+          ]
+        }
+      ],
+      "confirm": false
+    },
+    {
+      "id": "vault-status",
+      "name": "查看主仓库状态",
+      "description": "列出主仓库中尚未提交的文件。",
+      "cwd": ".",
+      "steps": [
+        {
+          "kind": "process",
+          "program": "git",
+          "args": [
+            "status",
+            "--short"
+          ]
+        }
+      ],
+      "confirm": false
+    }
+  ]
+}

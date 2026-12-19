@@ -1,0 +1,28 @@
+{
+  "name": "notes-banners",
+  "version": "1.0.0",
+  "description": "An Obsidian plugin to display banner images in your notes",
+  "author": "Danny Hernandez",
+  "main": "src/main.ts",
+  "scripts": {
+    "build": "node ../../../scripts/build-suite.mjs notes-banners"
+  },
+  "keywords": [
+    "obsidian",
+    "obsidian-md",
+    "obsidian-plugin"
+  ],
+  "dependencies": {
+    "common-tags": "^1.8.0",
+    "emoji-regex": "^10.0.0",
+    "lodash": "^4.17.21",
+    "node-emoji": "^1.11.0",
+    "twemoji": "^13.1.0",
+    "validator": "^13.6.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  },
+  "license": "MIT",
+  "private": true
+}

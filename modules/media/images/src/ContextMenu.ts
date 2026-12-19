@@ -1,0 +1,2462 @@
+import {
+	Menu,
+	View,
+	TFile,
+	Notice,
+	setIcon,
+	Platform,
+	Component,
+	normalizePath,
+	App,
+	MenuItem,
+	MarkdownView,
+	Editor,
+	FileSystemAdapter,
+	Scope,
+} from "obsidian";
+// Required for path manipulation; Obsidian runs on Electron with Node.js support
+import { joinVaultPath, parseVaultPath, vaultDirname } from "./utils/vaultPath";
+import ImageConverterPlugin from "./main";
+import { FolderAndFilenameManagement, hasCounter } from "./FolderAndFilenameManagement";
+import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
+import { VariableProcessor, VariableContext } from "./VariableProcessor";
+import { ImageAnnotationModal } from "./ImageAnnotation";
+import { Crop } from "./Crop";
+import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
+import { getVaultConfigBoolean } from "./utils/vaultConfig";
+import { isNoteImage } from "./utils/noteImage";
+import { pngToDataUrl, shownImageToPng } from "./utils/clipboardImage";
+
+import { escapeUnescapedPipes, hasUnescapedPipe, splitOnUnescapedPipes } from "./utils/markdownPipes";
+import { findMarkdownImageLinks, parseMarkdownImageLink } from "./utils/markdownImageLinks";
+import { replaceRangeWithoutScrolling, setLineWithoutScrolling } from "./utils/editorWithoutScrolling";
+
+/**
+ * A Markdown link's alt text, ![caption|200x100](…), as its caption (group 1) and size (group 2). In a
+ * table the pipe is escaped as \|. No match when the alt holds anything else.
+ */
+const MARKDOWN_CAPTION_AND_SIZE = /^([^|\]]*?)(?:\\?\|(\d+(?:x\d+)?))?$/;
+
+interface ImageMatch {
+	lineNumber: number;
+	line: string;
+	fullMatch: string;
+	/** Where fullMatch starts in line: another image's link may share the line */
+	index: number;
+}
+
+/** A line of the note to change: what it holds, and what it is to hold, or null to take it out */
+interface LineChange {
+	lineNumber: number;
+	before: string;
+	after: string | null;
+}
+
+
+/** Internal MarkdownView type with file property (not in public API) */
+type MarkdownViewWithFile = MarkdownView & { file?: TFile | null };
+
+/** Internal MenuItem type with dom property for custom menu content (not in public API) */
+type MenuItemWithDom = MenuItem & { dom?: HTMLElement };
+
+/** Internal file explorer view type with revealInFolder method (not in public API) */
+type FileExplorerView = { revealInFolder?: (file: TFile) => void };
+
+export class ContextMenu extends Component {
+	private contextMenuRegistered = false;
+	private currentMenu: Menu | null = null;
+	private registeredContextMenuDocuments = new WeakSet<Document>();
+
+	private readonly stopPropagationHandler = (e: Event) => e.stopPropagation();
+
+	/**
+	 * Safely gets the image path from an HTMLImageElement.
+	 * Encapsulates the optional chaining pattern for FolderAndFilenameManagement.getImagePath.
+	 */
+	private getImagePathSafe(img: HTMLImageElement): string | null {
+		return this.folderAndFilenameManagement?.getImagePath?.(img) ?? null;
+	}
+
+	/**
+	 * Gets the file from a MarkdownView, handling the internal API.
+	 */
+	private getFileFromView(view: MarkdownView | null): TFile | null {
+		if (!view) return null;
+		return (view as MarkdownViewWithFile).file ?? null;
+	}
+
+	/**
+	 * Hides a menu. Obsidian exposes Menu.hide() publicly; optional chaining keeps tests with partial fakes safe.
+	 */
+	private hideMenu(menu: Menu): void {
+		menu.hide?.();
+	}
+
+	private closeCurrentMenu(): void {
+		const menu = this.currentMenu;
+		if (!menu) {
+			return;
+		}
+
+		this.currentMenu = null;
+		this.hideMenu(menu);
+	}
+
+	/**
+	 * Clears Obsidian's native image focus state so the default block edit affordances
+	 * do not reappear when our custom context menu is opened.
+	 */
+	private clearNativeImageFocus(img: HTMLImageElement): void {
+		if (!this.plugin.settings.disableObsidianImageSelectionOnClick) {
+			return;
+		}
+
+		if (!img.closest(".markdown-source-view")) {
+			return;
+		}
+
+		const { activeElement } = img.ownerDocument;
+		if (activeElement?.instanceOf(HTMLElement) && activeElement.closest(".image-embed")) {
+			activeElement.blur();
+		}
+
+		const imageEmbed = img.closest(".image-embed");
+		if (imageEmbed?.instanceOf(HTMLElement)) {
+			imageEmbed.blur();
+		}
+	}
+
+	/**
+	 * Gets the native menus config from the vault.
+	 */
+	private isNativeMenusEnabled(): boolean {
+		return getVaultConfigBoolean(this.app, "nativeMenus");
+	}
+
+	private readonly documentClickHandler = (event: MouseEvent) => {
+		const { target } = event;
+		if (!(target instanceof Element)) {
+			this.closeCurrentMenu();
+			return;
+		}
+
+		if (
+			!target.closest(".image-converter-contextmenu-info-container") &&
+			!target.closest(".menu-item")
+		) {
+			this.closeCurrentMenu();
+		}
+	};
+
+	constructor(
+		private app: App,
+		private plugin: ImageConverterPlugin,
+		private folderAndFilenameManagement: FolderAndFilenameManagement,
+		private variableProcessor: VariableProcessor
+	) {
+		super();
+		this.registerContextMenuListener();
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                       CONTEXT MENU SETUP                        */
+	/*-----------------------------------------------------------------*/
+
+	/**
+	 * Registers the context menu listener on the document.
+	 * This listener will trigger the context menu when an image is right-clicked.
+	 */
+	private registerContextMenuListenerForDocument(ownerDocument: Document): void {
+		if (this.registeredContextMenuDocuments.has(ownerDocument)) {
+			return;
+		}
+
+		this.registerDomEvent(
+			ownerDocument,
+			"pointerdown",
+			this.handleContextMenuPointerDownCapture,
+			true
+		);
+		this.registerDomEvent(
+			ownerDocument,
+			"mousedown",
+			this.handleContextMenuMouseDownCapture,
+			true
+		);
+		this.registerDomEvent(
+			ownerDocument,
+			"contextmenu",
+			this.handleContextMenuEvent,
+			true
+		);
+		this.registerDomEvent(
+			ownerDocument,
+			"click",
+			this.documentClickHandler
+		);
+		this.registeredContextMenuDocuments.add(ownerDocument);
+	}
+
+	private registerContextMenuListenersForWorkspaceDocuments(): void {
+		this.registerContextMenuListenerForDocument(activeDocument);
+		const workspaceDocument = this.app.workspace.containerEl?.ownerDocument;
+		if (workspaceDocument) {
+			this.registerContextMenuListenerForDocument(workspaceDocument);
+		}
+
+		this.app.workspace.iterateAllLeaves?.((leaf) => {
+			const leafDocument = leaf.view?.containerEl?.ownerDocument;
+			if (leafDocument) {
+				this.registerContextMenuListenerForDocument(leafDocument);
+			}
+		});
+	}
+
+	registerContextMenuListener() {
+		if (this.contextMenuRegistered) {
+			return;
+		}
+
+		this.registerContextMenuListenersForWorkspaceDocuments();
+		this.registerEvent(
+			this.app.workspace.on("window-open", (_workspaceWindow, win) => {
+				this.registerContextMenuListenerForDocument(win.document);
+			})
+		);
+		this.contextMenuRegistered = true;
+	}
+
+	/**
+	 * Handles the context menu event.
+	 * This function is called when the context menu is triggered on an image.
+	 * @param event - The MouseEvent object.
+	 */
+	private resolveImageFromTarget(target: HTMLElement): HTMLImageElement | null {
+		if (target.instanceOf(HTMLImageElement)) {
+			// A widget's <img>, such as a highlight's colour dot, gets Obsidian's own menu (#446)
+			return isNoteImage(target) ? target : null;
+		}
+
+		const wrapper = target.closest(".image-wrapper, .image-embed");
+		if (!wrapper) {
+			return null;
+		}
+
+		const img = wrapper.querySelector(".image-resize-container img, img");
+		return img?.instanceOf(HTMLImageElement) ? img : null;
+	}
+
+	private getImageTargetForNativeFocusSuppression(
+		event: MouseEvent | PointerEvent
+	): HTMLImageElement | null {
+		if (!this.plugin.settings.disableObsidianImageSelectionOnClick) {
+			return null;
+		}
+
+		if (event.button !== 2) {
+			return null;
+		}
+
+		const target = event.target as Node | null;
+		if (!target?.instanceOf(HTMLElement)) {
+			return null;
+		}
+
+		const img = this.resolveImageFromTarget(target);
+		if (!img) {
+			return null;
+		}
+
+		if (!img.closest(".markdown-source-view")) {
+			return null;
+		}
+
+		if (this.plugin.supportedImageFormats.isExcalidrawImage(img)) {
+			return null;
+		}
+
+		return img;
+	}
+
+	private suppressNativeImageFocusOnRightMouseDown(
+		event: MouseEvent | PointerEvent
+	): void {
+		const img = this.getImageTargetForNativeFocusSuppression(event);
+		if (!img) {
+			return;
+		}
+
+		event.preventDefault();
+		event.stopPropagation();
+		event.stopImmediatePropagation();
+		this.clearNativeImageFocus(img);
+	}
+
+	handleContextMenuPointerDownCapture = (event: PointerEvent) => {
+		if (event.pointerType && event.pointerType !== "mouse") {
+			return;
+		}
+
+		this.suppressNativeImageFocusOnRightMouseDown(event);
+	};
+
+	handleContextMenuMouseDownCapture = (event: MouseEvent) => {
+		this.suppressNativeImageFocusOnRightMouseDown(event);
+	};
+
+	handleContextMenuEvent = (event: MouseEvent) => {
+		const target = event.target as HTMLElement;
+		const activeView = this.app.workspace.getActiveViewOfType(View);
+		const isCanvasView = activeView?.getViewType() === "canvas";
+
+		if (isCanvasView) {
+			return;
+		}
+
+		const img = this.resolveImageFromTarget(target);
+		if (!img) {
+			return;
+		}
+
+		// Skip Excalidraw images
+		if (this.plugin.supportedImageFormats.isExcalidrawImage(img)) {
+			return;
+		}
+
+		const isImageInSupportedContainer = !!(
+			(
+				img.closest(".markdown-preview-view") ||
+				img.closest(".markdown-source-view")
+			)
+			// img.closest('.view-content > div') // uncomment this to enable it inside its individual window
+		);
+		if (!isImageInSupportedContainer) {
+			if (target.closest(".map-view-main")) {
+				return;
+			}
+			return;
+		}
+
+		event.preventDefault(); // prevents the default context menu from appearing (if any)
+		event.stopPropagation(); // prevents the event from bubbling up to parent elements (like the callout)
+		this.clearNativeImageFocus(img);
+
+		this.closeCurrentMenu();
+
+		const menu = new Menu();
+		this.currentMenu = menu;
+		menu.onHide(() => {
+			if (this.currentMenu === menu) {
+				this.currentMenu = null;
+			}
+		});
+
+		let activeFile = this.app.workspace.getActiveFile();
+		if (!activeFile) {
+			// Fallback: try to get file from MarkdownView (file property exists but isn't in public types)
+			const mv = this.app.workspace.getActiveViewOfType(MarkdownView);
+			activeFile = this.getFileFromView(mv);
+		}
+
+		if (activeFile) {
+			this.createContextMenuItems(menu, img, activeFile, event);
+		}
+
+		menu.showAtMouseEvent(event);
+	};
+
+	/*-----------------------------------------------------------------*/
+	/*                     CONTEXT MENU ITEM CREATION                  */
+	/*-----------------------------------------------------------------*/
+
+	/**
+	 * Creates the items for the context menu.
+	 * @param menu - The Menu object to add items to.
+	 * @param img - The HTMLImageElement that was right-clicked.
+	 * @param activeFile - The currently active TFile.
+	 * @param event - The MouseEvent object.
+	 * @returns True if the menu was created successfully.
+	 */
+	createContextMenuItems(
+		menu: Menu,
+		img: HTMLImageElement,
+		activeFile: TFile,
+		event: MouseEvent
+	) {
+		this.currentMenu = menu;
+
+		this.addRenameAndMoveInputs(menu, img, activeFile);
+
+		menu.addSeparator();
+
+		if (!Platform.isMobile) {
+			this.addOpenInNewWindowMenuItem(menu, img);
+			this.addOpenWithDefaultAppMenuItem(menu, img);
+			menu.addSeparator();
+			this.addCutImageMenuItem(menu, event);
+		}
+
+		this.addCopyImageMenuItem(menu, event);
+		this.addCopyBase64ImageMenuItem(menu, event);
+
+		menu.addSeparator();
+
+		// Only add image alignment if enabled
+		if (
+			this.plugin.settings.isImageAlignmentEnabled &&
+			this.plugin.ImageAlignmentManager
+		) {
+			this.plugin.ImageAlignmentManager.addAlignmentOptionsToContextMenu(
+				menu,
+				img,
+				activeFile
+			);
+		}
+
+		this.addProcessImageMenuItem(menu, img, event); // Pass the event here
+
+		this.addCropRotateFlipMenuItem(menu, img);
+
+		this.addAnnotateImageMenuItem(menu, img);
+
+		menu.addSeparator();
+
+		if (!Platform.isMobile) {
+			this.addShowInNavigationMenuItem(menu, img);
+			this.addShowInSystemExplorerMenuItem(menu, img);
+		}
+
+		menu.addSeparator();
+		this.addDeleteImageAndLinkMenuItem(menu, event);
+
+		return true;
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                        CAPTION INPUT                            */
+	/*-----------------------------------------------------------------*/
+
+	private isDimensionsPart(part: string): boolean {
+		return /^\s*\d+(?:x\d+)?\s*$/.test(part);
+	}
+
+	private getCaptionFromFullMatch(fullMatch: string, inTable: boolean): string {
+		// Handle wiki-style links
+		if (fullMatch.startsWith("![[") && fullMatch.endsWith("]]")) {
+			const inner = fullMatch.slice(3, -2);
+
+			// Check if this wikilink uses escaped delimiters (Obsidian may auto-escape in tables)
+			// If it contains \| but no unescaped |, parse with escaped delimiters
+			const hasEscapedPipes = inner.includes("\\|");
+			const hasUnescapedPipes = hasUnescapedPipe(inner);
+
+			let parts: string[];
+			if (hasEscapedPipes && !hasUnescapedPipes) {
+				// Obsidian-escaped format: ![[path\|caption\|dimensions]]
+				parts = inner.split(/\\\|/);
+			} else {
+				// Standard format: ![[path|caption|dimensions]]
+				// Split on unescaped pipes, keeping escaped pipes intact
+				parts = splitOnUnescapedPipes(inner);
+			}
+
+			if (parts.length >= 2) {
+				const secondPart = parts[1] ?? "";
+				const thirdPart = parts[2] ?? "";
+
+				// If third part exists and is a dimension, second part is caption
+				if (thirdPart && this.isDimensionsPart(thirdPart)) {
+					return this.unescapePipes(secondPart.trim());
+				}
+				// If third part exists but is not a dimension, second part is caption if not dimension-like
+				if (thirdPart && !this.isDimensionsPart(secondPart)) {
+					return this.unescapePipes(secondPart.trim());
+				}
+				// If only second part exists and is not a dimension, it's the caption
+				if (!thirdPart && !this.isDimensionsPart(secondPart)) {
+					return this.unescapePipes(secondPart.trim());
+				}
+			}
+			return "";
+		}
+
+		const markdownLink = parseMarkdownImageLink(fullMatch);
+
+		// Handle markdown-style links in tables: ![caption\|dimensions](path)
+		// For markdown links in tables, the pipe between caption and dimensions IS escaped.
+		if (inTable) {
+			if (markdownLink) {
+				const { alt } = markdownLink;
+				const parts = alt.split(/\\\|/);
+				if (parts.length > 1) {
+					const last = parts[parts.length - 1] ?? "";
+					const captionParts = this.isDimensionsPart(last) ? parts.slice(0, -1) : parts;
+					return captionParts.join("|").trim();
+				}
+				// Single part means no escaped pipe - just return it
+				return this.unescapePipes(parts[0].trim());
+			}
+		}
+
+		// Handle markdown-style links (non-table). The size may give a width only: ![caption|200](path)
+		const markdownMatch = markdownLink ? MARKDOWN_CAPTION_AND_SIZE.exec(markdownLink.alt) : null;
+		if (markdownMatch) {
+			const caption = markdownMatch[1] || "";
+			// If the delimiter pipe was escaped (\\|), markdownMatch[1] may end with a stray '\\'.
+			return this.unescapePipes(caption.replace(/\\$/, "").trim());
+		}
+
+		return "";
+	}
+
+	private async loadCurrentCaption(
+		img: HTMLImageElement,
+		activeFile: TFile
+	): Promise<string> {
+		try {
+			const activeView =
+				this.app.workspace.getActiveViewOfType(MarkdownView);
+			if (!activeView) return "";
+
+			const matches = await this.findLinksToImage(activeView.editor, img);
+
+			if (matches && matches.length > 0) {
+				const [firstMatch] = matches;
+				const inTable = this.isTableRow(firstMatch.line);
+				return this.getCaptionFromFullMatch(firstMatch.fullMatch, inTable);
+			}
+			return "";
+		} catch (error) {
+			console.error("Error loading caption:", error);
+			return "";
+		}
+	}
+
+	private async loadCurrentDimensions(
+		img: HTMLImageElement,
+		activeFile: TFile
+	): Promise<{ width: string; height: string }> {
+		try {
+			const activeView =
+				this.app.workspace.getActiveViewOfType(MarkdownView);
+			if (!activeView) return { width: "", height: "" };
+
+			const matches = await this.findLinksToImage(activeView.editor, img);
+
+			if (matches && matches.length > 0) {
+				const [firstMatch] = matches;
+
+				const inTable = this.isTableRow(firstMatch.line);
+
+				// Handle wiki-style links
+				if (firstMatch.fullMatch.startsWith("![[") && firstMatch.fullMatch.endsWith("]]")) {
+					const inner = firstMatch.fullMatch.slice(3, -2);
+
+					// Check if this wikilink uses escaped delimiters (Obsidian may auto-escape in tables)
+					// If it contains \| but no unescaped |, parse with escaped delimiters
+					const hasEscapedPipes = inner.includes("\\|");
+					const hasUnescapedPipes = hasUnescapedPipe(inner);
+
+					const isDimensions = (part: string) =>
+						/^\s*\d+(?:x\d+)?\s*$/.test(part);
+
+					let parts: string[];
+					if (hasEscapedPipes && !hasUnescapedPipes) {
+						// Obsidian-escaped format: ![[path\|caption\|dimensions]]
+						parts = inner.split(/\\\|/);
+					} else {
+						// Standard format: ![[path|caption|dimensions]]
+						// Split on unescaped pipes, keeping escaped pipes intact
+						parts = splitOnUnescapedPipes(inner);
+					}
+
+					if (parts.length >= 2) {
+						const secondPart = parts[1] ?? "";
+						const thirdPart = parts[2] ?? "";
+
+						// Check third part first, then second part for dimensions
+						let dimensionPart = "";
+						if (isDimensions(thirdPart)) {
+							dimensionPart = thirdPart.trim();
+						} else if (isDimensions(secondPart)) {
+							dimensionPart = secondPart.trim();
+						}
+
+						if (dimensionPart) {
+							const dimParts = dimensionPart.split("x");
+							return {
+								width: dimParts[0],
+								height: dimParts.length > 1 ? dimParts[1] : "",
+							};
+						}
+					}
+					return { width: "", height: "" };
+				}
+
+				const markdownLink = parseMarkdownImageLink(firstMatch.fullMatch);
+
+				// Handle markdown-style links in tables: ![caption\|dimensions](path)
+				// For markdown links in tables, the pipe between caption and dimensions IS escaped.
+				if (inTable) {
+					if (markdownLink) {
+						const { alt } = markdownLink;
+						const parts = alt.split(/\\\|/);
+						if (parts.length > 1) {
+							const last = parts[parts.length - 1] ?? "";
+							const isDimensions = (part: string) => /^\s*\d+(?:x\d+)?\s*$/.test(part);
+							if (isDimensions(last)) {
+								const dimParts = last.trim().split("x");
+								return { width: dimParts[0], height: dimParts.length > 1 ? dimParts[1] : "" };
+							}
+						}
+					}
+				}
+
+				// Handle markdown-style links (non-table)
+				const markdownMatch = markdownLink ? MARKDOWN_CAPTION_AND_SIZE.exec(markdownLink.alt) : null;
+				if (markdownMatch && markdownMatch[2]) {
+					const parts = markdownMatch[2].split("x");
+					return {
+						width: parts[0],
+						height: parts.length > 1 ? parts[1] : "",
+					};
+				}
+			}
+			return { width: "", height: "" };
+		} catch (error) {
+			console.error("Error loading dimensions:", error);
+			return { width: "", height: "" };
+		}
+	}
+
+	/**
+	 * The line with the matched link given the new caption and size. Only that link changes: other
+	 * images on the line keep their own captions and sizes (#284).
+	 */
+	private async updateImageLinkWithDimensions(
+		editor: Editor,
+		match: ImageMatch,
+		newCaption: string | null,
+		width: string,
+		height: string
+	): Promise<string> {
+		// Format dimensions based on what's provided
+		const dimensionsPart = width
+			? height
+				? `${width}x${height}`
+				: width
+			: "";
+
+		const { line, fullMatch, index } = match;
+		// The line changed since the link was found: leave it as it is
+		if (!line.startsWith(fullMatch, index)) return line;
+
+		const updatedLink = this.rewriteImageLink(fullMatch, this.isTableRow(line), newCaption, dimensionsPart);
+		return `${line.slice(0, index)}${updatedLink}${line.slice(index + fullMatch.length)}`;
+	}
+
+	/** One image link, wiki or Markdown, with the new caption and size */
+	private rewriteImageLink(
+		link: string,
+		inTable: boolean,
+		newCaption: string | null,
+		dimensionsPart: string
+	): string {
+		// Pipe character: escaped in tables to prevent table column split
+		const wikiPipe = inTable ? "\\|" : "|";
+
+		// Handle Wiki-style links
+		if (link.startsWith("![[")) {
+			return link.replace(
+				/!\[\[([^\]]+?)(?:\\?\|([^|\]]+?))?\s*(?:\\?\|([^|\]]+?))?\]\]/,
+				(fullMatch, path) => {
+					const effectiveCaption = newCaption === null
+						? this.getCaptionFromFullMatch(fullMatch, inTable)
+						: newCaption;
+					const escapedCaption = inTable
+						? this.escapePipesForTable(effectiveCaption)
+						: effectiveCaption;
+
+					if (escapedCaption && dimensionsPart) {
+						return `![[${path}${wikiPipe}${escapedCaption}${wikiPipe}${dimensionsPart}]]`;
+					}
+					if (escapedCaption) {
+						return `![[${path}${wikiPipe}${escapedCaption}]]`;
+					}
+					if (dimensionsPart) {
+						return `![[${path}${wikiPipe}${dimensionsPart}]]`;
+					}
+					return `![[${path}]]`;
+				}
+			);
+		}
+
+		// Handle Markdown-style links. The link keeps its path as written: in <…> or not, with any title.
+		// A link whose alt holds more than a caption and a size is left as it is.
+		const markdownLink = parseMarkdownImageLink(link);
+		if (!markdownLink || !MARKDOWN_CAPTION_AND_SIZE.test(markdownLink.alt)) return link;
+		const { fullMatch, target } = markdownLink;
+		const rest = link.slice(fullMatch.length);
+
+		// For markdown, the pipe between caption and dimension in alt text needs escaping in tables
+		const mdPipe = inTable ? "\\|" : "|";
+		const effectiveCaption = newCaption === null
+			? this.getCaptionFromFullMatch(fullMatch, inTable)
+			: newCaption;
+		const escapedCaption = inTable
+			? this.escapePipesForTable(effectiveCaption)
+			: effectiveCaption;
+
+		if (escapedCaption && dimensionsPart) {
+			return `![${escapedCaption}${mdPipe}${dimensionsPart}](${target})${rest}`;
+		}
+		if (escapedCaption) {
+			return `![${escapedCaption}](${target})${rest}`;
+		}
+		if (dimensionsPart) {
+			return `![${mdPipe}${dimensionsPart}](${target})${rest}`;
+		}
+		return `![](${target})${rest}`;
+	}
+
+	/**
+	 * Gives each matched link the new caption and size. The links on a line change from its right end, so
+	 * those before them keep their places, and each line is written once.
+	 *
+	 * readingViewFile: the note, when it is open in Reading view (see writeLineChanges).
+	 */
+	private async applyLinkUpdates(
+		editor: Editor,
+		matches: ImageMatch[],
+		newCaption: string | null,
+		width: string,
+		height: string,
+		readingViewFile: TFile | null = null
+	): Promise<void> {
+		const byLine = new Map<number, ImageMatch[]>();
+		for (const match of matches) {
+			byLine.set(match.lineNumber, [...(byLine.get(match.lineNumber) ?? []), match]);
+		}
+		const changes: LineChange[] = [];
+		for (const [lineNumber, lineMatches] of byLine) {
+			const before = editor.getLine(lineNumber);
+			let after = before;
+			for (const match of [...lineMatches].sort((left, right) => right.index - left.index)) {
+				after = await this.updateImageLinkWithDimensions(editor, { ...match, line: after }, newCaption, width, height);
+			}
+			if (after !== before) changes.push({ lineNumber, before, after });
+		}
+		await this.writeLineChanges(editor, changes, readingViewFile);
+	}
+
+	/**
+	 * Writes changed lines into the note, from the bottom, so the line numbers above still hold. A line
+	 * changes only if it still holds `before`; `after: null` takes it out.
+	 *
+	 * readingViewFile: the note, when it is open in Reading view. Reading view shows the note from the
+	 * view's own copy, not from its editor, and a change made in the editor there is neither shown nor
+	 * saved. So there the change goes to the file, and Obsidian shows it.
+	 */
+	private async writeLineChanges(editor: Editor, changes: LineChange[], readingViewFile: TFile | null): Promise<void> {
+		if (changes.length === 0) return;
+		const fromBottom = [...changes].sort((left, right) => right.lineNumber - left.lineNumber);
+
+		if (readingViewFile) {
+			await this.app.vault.process(readingViewFile, (data) => {
+				const lines = data.split("\n");
+				for (const { lineNumber, before, after } of fromBottom) {
+					// A note saved with Windows line endings keeps them
+					const line = lines[lineNumber] ?? "";
+					const lineEnd = line.endsWith("\r") ? "\r" : "";
+					if (line.slice(0, line.length - lineEnd.length) !== before) continue;
+					if (after === null) lines.splice(lineNumber, 1);
+					else lines[lineNumber] = `${after}${lineEnd}`;
+				}
+				return lines.join("\n");
+			});
+			return;
+		}
+
+		for (const { lineNumber, before, after } of fromBottom) {
+			if (editor.getLine(lineNumber) !== before) continue;
+			if (after === null) {
+				replaceRangeWithoutScrolling(editor, "", { line: lineNumber, ch: 0 }, { line: lineNumber + 1, ch: 0 });
+			} else {
+				setLineWithoutScrolling(editor, lineNumber, after);
+			}
+		}
+	}
+
+	private async handleDimensionsAndCaptionUpdate(
+		menu: Menu,
+		captionInput: HTMLInputElement | null,
+		widthInput: HTMLInputElement,
+		heightInput: HTMLInputElement,
+		img: HTMLImageElement
+	) {
+		const newCaption = captionInput ? captionInput.value.trim() : null;
+		const width = widthInput.value.trim();
+		const height = heightInput.value.trim();
+
+		// Validate dimensions
+		if (
+			(width && !/^\d+$/.test(width)) ||
+			(height && !/^\d+$/.test(height))
+		) {
+			new Notice("Dimensions must be positive numbers");
+			return;
+		}
+
+		const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+		if (!activeView) return;
+
+		const { editor } = activeView;
+		const matches = await this.findLinksToImage(editor, img);
+
+		if (matches.length === 0) {
+			new Notice("Failed to find image link in the current note.");
+			return;
+		}
+
+		const readingViewFile = activeView.getMode() === "preview" ? this.getFileFromView(activeView) : null;
+		const handleConfirmation = async () => {
+			await this.applyLinkUpdates(editor, matches, newCaption, width, height, readingViewFile);
+			new Notice(
+				newCaption === null
+					? "Image dimensions updated successfully."
+					: "Image caption and dimensions updated successfully."
+			);
+			this.plugin.captionManager?.refresh();
+		};
+
+		if (matches.length > 1) {
+			new ConfirmDialog(
+				this.app,
+				"Confirm Updates",
+				`Found ${matches.length} matching image links. Update all?`,
+				"Update",
+				() => {
+					handleConfirmation().catch((error: unknown) => {
+						console.error("Failed to update image caption and dimensions:", error);
+						new Notice("Failed to update. See console for details.");
+					});
+				}
+			).open();
+		} else {
+			await handleConfirmation();
+		}
+
+		this.hideMenu(menu);
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                      RENAME AND MOVE IMAGE                      */
+	/*-----------------------------------------------------------------*/
+
+	// Long-lived document listeners are registered on this Component once.
+	// Menu-local listeners are attached directly to transient menu elements so opening
+	// many menus does not grow Component._events until plugin unload.
+	/**
+	 * Adds input fields for renaming and moving the image to the context menu.
+	 * @param menu - The Menu object to add the input fields to.
+	 * @param img - The HTMLImageElement that was right-clicked.
+	 * @param activeFile - The currently active TFile.
+	 */
+	addRenameAndMoveInputs(
+		menu: Menu,
+		img: HTMLImageElement,
+		activeFile: TFile
+	) {
+		const isNativeMenus = this.isNativeMenusEnabled();
+
+		if (!isNativeMenus && !Platform.isMobile) {
+			const imagePath = this.getImagePathSafe(img);
+			const isImageResolvable = imagePath !== null;
+
+			let fileNameWithoutExt = "";
+			let directoryPath = "";
+			let fileExtension = "";
+			let obsidianVaultPathForRename: string | undefined;
+			let file: TFile | File;
+
+			if (isImageResolvable) {
+				const parsedPath = parseVaultPath(imagePath);
+				fileNameWithoutExt = parsedPath.name;
+				directoryPath = parsedPath.dir;
+				fileExtension = parsedPath.ext;
+				obsidianVaultPathForRename = imagePath;
+				if (!directoryPath) {
+					directoryPath = "/";
+				}
+
+				const abstractFile =
+					this.app.vault.getAbstractFileByPath(imagePath);
+				file =
+					abstractFile instanceof TFile
+						? abstractFile
+						: new File([""], imagePath);
+			}
+
+		menu.addItem((item) => {
+				const menuItem = item as MenuItemWithDom;
+				const menuItemEl = menuItem.dom;
+				if (!menuItemEl) {
+					// Minimal fallback for test environment without MenuItem DOM
+					menuItem.setTitle?.("Image tools");
+					return;
+				}
+
+				// Build the panel inside the menu item, so every element is created in
+				// the menu's own window (popout windows included).
+				menuItemEl.empty();
+				const inputContainer = menuItemEl.createDiv({
+					cls: "image-converter-contextmenu-info-container",
+				});
+
+				// Create name input group
+				const nameGroup = inputContainer.createDiv({
+					cls: "image-converter-contextmenu-input-group",
+				});
+				setIcon(
+					nameGroup.createDiv({ cls: "image-converter-contextmenu-icon-container" }),
+					"file-text"
+				);
+				nameGroup.createEl("label", {
+					text: "Name:",
+					attr: { for: "image-converter-name-input" },
+				});
+				const nameInput = nameGroup.createEl("input", {
+					cls: "image-converter-contextmenu-name-input",
+					attr: { id: "image-converter-name-input" },
+				});
+				nameInput.type = "text";
+				nameInput.value = fileNameWithoutExt;
+				nameInput.placeholder = "Enter a new image name";
+				if (!isImageResolvable) {
+					nameInput.addClass("image-converter-contextmenu-disabled");
+				}
+
+				// Create path input group
+				const pathGroup = inputContainer.createDiv({
+					cls: "image-converter-contextmenu-input-group",
+				});
+				setIcon(
+					pathGroup.createDiv({ cls: "image-converter-contextmenu-icon-container" }),
+					"folder"
+				);
+				pathGroup.createEl("label", {
+					text: "Folder:",
+					attr: { for: "image-converter-path-input" },
+				});
+				const pathInput = pathGroup.createEl("input", {
+					cls: "image-converter-contextmenu-path-input",
+					attr: { id: "image-converter-path-input" },
+				});
+				pathInput.type = "text";
+				pathInput.value = directoryPath;
+				pathInput.placeholder = "Enter a new path for the image";
+				if (!isImageResolvable) {
+					pathInput.addClass("image-converter-contextmenu-disabled");
+				}
+
+				const shouldShowCaptionInput =
+					this.plugin.settings.enableImageCaptions === true;
+				let captionInput: HTMLInputElement | null = null;
+
+				if (shouldShowCaptionInput) {
+					const captionGroup = inputContainer.createDiv({
+						cls: "image-converter-contextmenu-input-group",
+					});
+					setIcon(
+						captionGroup.createDiv({ cls: "image-converter-contextmenu-icon-container" }),
+						"subtitles"
+					);
+					captionGroup.createEl("label", {
+						text: "Caption:",
+						attr: { for: "image-converter-caption-input" },
+					});
+					captionInput = captionGroup.createEl("input", {
+						cls: "image-converter-contextmenu-caption-input",
+						attr: { id: "image-converter-caption-input" },
+					});
+					captionInput.type = "text";
+					captionInput.placeholder = "Loading caption...";
+				}
+
+				// Create dimensions input group
+				const dimensionsGroup = inputContainer.createDiv({
+					cls: "image-converter-contextmenu-input-group",
+				});
+				setIcon(
+					dimensionsGroup.createDiv({ cls: "image-converter-contextmenu-icon-container" }),
+					"aspect-ratio"
+				);
+				dimensionsGroup.createEl("label", {
+					text: "Size:",
+					attr: { for: "image-converter-width-input" },
+				});
+
+				const dimensionInputsContainer = dimensionsGroup.createDiv({
+					cls: "image-converter-contextmenu-dimension-inputs",
+				});
+				const widthInput = dimensionInputsContainer.createEl("input", {
+					cls: "image-converter-contextmenu-dimension-input",
+					attr: { id: "image-converter-width-input" },
+				});
+				widthInput.type = "number";
+				widthInput.min = "1";
+				widthInput.placeholder = "W";
+				dimensionInputsContainer.append("×"); // multiplication symbol
+				const heightInput = dimensionInputsContainer.createEl("input", {
+					cls: "image-converter-contextmenu-dimension-input",
+					attr: { id: "image-converter-height-input" },
+				});
+				heightInput.type = "number";
+				heightInput.min = "1";
+				heightInput.placeholder = "H";
+
+				// Load current dimensions
+				this.loadCurrentDimensions(img, activeFile)
+					.then(({ width, height }) => {
+						widthInput.value = width;
+						heightInput.value = height;
+					})
+					.catch((error: unknown) => {
+						console.error("Failed to load dimensions:", error);
+					});
+
+				// Add single confirm button
+				const confirmButton = inputContainer.createDiv({
+					cls: "image-converter-contextmenu-button image-converter-contextmenu-confirm",
+				});
+				setIcon(confirmButton, "check");
+
+				// Register menu-local listeners on the transient Menu component, not on the long-lived ContextMenu.
+				const interactiveInputs = [
+					nameInput,
+					pathInput,
+					widthInput,
+					heightInput,
+				];
+				if (captionInput) {
+					interactiveInputs.splice(2, 0, captionInput);
+				}
+
+				interactiveInputs.forEach((input) => {
+					menu.registerDomEvent(input, "mousedown", this.stopPropagationHandler);
+					menu.registerDomEvent(input, "click", this.stopPropagationHandler);
+					menu.registerDomEvent(input, "keydown", this.stopPropagationHandler);
+				});
+
+				if (captionInput) {
+					// Load the current caption asynchronously
+					this.loadCurrentCaption(img, activeFile)
+						.then((currentCaption) => {
+							captionInput.value = currentCaption;
+							captionInput.placeholder = "Enter a custom caption";
+						})
+						.catch((error: unknown) => {
+							console.error("Failed to load caption:", error);
+							captionInput.placeholder = "Enter a custom caption";
+						});
+				}
+
+				// The tick and Enter apply the panel: rename and move the image when it is a vault file, then
+				// change its link's caption and size, which a web image's link has too. One at a time, so a
+				// second Enter cannot rename the image again while the first is still at work.
+				let applying = false;
+				const applyPanel = async () => {
+					if (applying) return;
+					applying = true;
+					try {
+						await this.handleRenameAndMove(
+							menu,
+							nameInput,
+							pathInput,
+							img,
+							isImageResolvable,
+							fileNameWithoutExt,
+							fileExtension,
+							obsidianVaultPathForRename,
+							file,
+							activeFile
+						);
+						await this.handleDimensionsAndCaptionUpdate(
+							menu,
+							captionInput,
+							widthInput,
+							heightInput,
+							img
+						);
+					} finally {
+						applying = false;
+					}
+				};
+
+				// Registered on the transient Menu component, so they are disposed when the menu hides.
+				menu.registerDomEvent(confirmButton, "click", applyPanel);
+				this.handlePanelKeys(menu, interactiveInputs, applyPanel);
+			});
+		}
+	}
+
+	/**
+	 * Obsidian's menu takes Enter, Escape and the arrow keys before a field in it sees them. Enter ran the
+	 * highlighted item, the panel itself, and closed the menu without applying the panel (#346). The arrow
+	 * keys moved the highlight instead of the cursor, so the up arrow then Enter ran the menu's last item,
+	 * "Delete image and link". While a field of the panel has focus, a scope of its own sits above the
+	 * menu's: Enter applies the panel, Escape closes the menu, and every other key is the field's. Its
+	 * parent is the app's scope, not the menu's, so the app's hotkeys still work.
+	 */
+	private handlePanelKeys(menu: Menu, fields: HTMLInputElement[], apply: () => Promise<void>): void {
+		const scope = new Scope(this.app.scope);
+		scope.register([], "Enter", (evt: KeyboardEvent) => {
+			// This Enter ends an IME composition: it is the field's
+			if (evt.isComposing) return true;
+			apply().catch((error: unknown) => {
+				console.error("Failed to apply the image tools panel:", error);
+			});
+			return false;
+		});
+		scope.register([], "Escape", () => {
+			this.hideMenu(menu);
+			return false;
+		});
+
+		let pushed = false;
+		const push = () => {
+			if (pushed) return;
+			this.app.keymap.pushScope(scope);
+			pushed = true;
+		};
+		const pop = () => {
+			if (!pushed) return;
+			this.app.keymap.popScope(scope);
+			pushed = false;
+		};
+		fields.forEach((field) => {
+			menu.registerDomEvent(field, "focus", push);
+			menu.registerDomEvent(field, "blur", pop);
+		});
+		// The menu takes its fields away when it hides, and a field taken away may not fire blur
+		menu.register(pop);
+	}
+
+	/**
+	 * Handles the renaming and moving of the image.
+	 * @param menu - The Menu object.
+	 * @param nameInput - The HTMLInputElement for the new name.
+	 * @param pathInput - The HTMLInputElement for the new path.
+	 * @param img - The HTMLImageElement to rename/move.
+	 * @param isImageResolvable - Boolean indicating if the image path can be resolved.
+	 * @param fileNameWithoutExt - The current file name without extension.
+	 * @param fileExtension - The file extension.
+	 * @param obsidianVaultPathForRename - The original path of the image in the Obsidian vault.
+	 */
+	// - `\ / : * ? " < > | [ ] ( )` - INVALID characters
+	// Leading and trailing dots (`.`) are removed.
+	// Leading and trailing spaces are removed.
+	// For more examples check sanitizeFilename inside FolderAndFilenameManagement.ts
+	private readonly handleRenameAndMove = async (
+		menu: Menu,
+		nameInput: HTMLInputElement,
+		pathInput: HTMLInputElement,
+		img: HTMLImageElement,
+		isImageResolvable: boolean,
+		fileNameWithoutExt: string,
+		fileExtension: string,
+		obsidianVaultPathForRename: string | undefined,
+		file: TFile | File,
+		activeFile: TFile
+	) => {
+		if (!isImageResolvable) return;
+		let newName = nameInput.value;
+		let newDirectoryPath = pathInput.value;
+
+		// --- Process variables in the input fields ---
+		// The folder first: {counter:N} in the name takes the next number in that folder
+		const variableContext: VariableContext = { file, activeFile };
+		newDirectoryPath = await this.variableProcessor.processTemplate(
+			newDirectoryPath,
+			variableContext
+		);
+		const counter = hasCounter(newName)
+			? await this.folderAndFilenameManagement.nextCounter(newName, variableContext, newDirectoryPath)
+			: undefined;
+		newName = await this.variableProcessor.processTemplate(newName, { ...variableContext, counter });
+
+		if (!newName.trim()) {
+			new Notice("Please enter a new file name.");
+			return;
+		}
+
+		newName = this.folderAndFilenameManagement.sanitizeFilename(newName);
+
+		// Nothing is left of a name of dots, such as ".", once its leading dots are removed
+		if (!newName.trim() || /^[.]+$/.test(newName.trim())) {
+			new Notice("Please enter a valid file name");
+			return;
+		}
+		if (!newDirectoryPath.trim()) {
+			new Notice("Please enter a new path.");
+			return;
+		}
+
+		if (obsidianVaultPathForRename) {
+			try {
+				// Handle Rename
+				if (newName && newName !== fileNameWithoutExt) {
+					const newPath = normalizePath(
+						joinVaultPath(
+							newDirectoryPath,
+							`${newName}${fileExtension}`
+						)
+					);
+					const abstractFile = this.app.vault.getAbstractFileByPath(
+						obsidianVaultPathForRename
+					);
+					if (abstractFile instanceof TFile) {
+						await this.folderAndFilenameManagement.ensureFolderExists(
+							newDirectoryPath
+						);
+						await this.app.fileManager.renameFile(
+							abstractFile,
+							newPath
+						);
+						img.src = this.app.vault.getResourcePath(abstractFile);
+						new Notice("Image name updated successfully");
+					}
+				}
+				// Handle Movea
+				const currentNameWithExtension = `${newName}${fileExtension}`;
+				const oldPath = obsidianVaultPathForRename;
+				const newPath = normalizePath(
+					joinVaultPath(newDirectoryPath, currentNameWithExtension)
+				);
+
+				if (newPath !== oldPath) {
+					const abstractFile =
+						this.app.vault.getAbstractFileByPath(oldPath);
+					if (abstractFile instanceof TFile) {
+						await this.folderAndFilenameManagement.ensureFolderExists(
+							newDirectoryPath
+						);
+
+						if (oldPath.toLowerCase() === newPath.toLowerCase()) {
+							const safeRenameSuccessful =
+								await this.folderAndFilenameManagement.safeRenameFile(
+									abstractFile,
+									newPath
+								);
+							if (safeRenameSuccessful) {
+								new Notice(
+									"Image path updated (case-sensitive change)."
+								);
+							} else {
+								new Notice(
+									"Image path update failed (case-sensitive change)."
+								);
+							}
+						} else {
+							await this.app.fileManager.renameFile(
+								abstractFile,
+								newPath
+							);
+							new Notice("Image path updated successfully");
+						}
+						img.src = this.app.vault.getResourcePath(abstractFile);
+						const leaf = this.app.workspace.getMostRecentLeaf();
+						if (leaf) {
+							const currentState = leaf.getViewState();
+							await leaf.setViewState({
+								type: "empty",
+								state: {},
+							});
+							await leaf.setViewState(currentState);
+						}
+					}
+				}
+			} catch (error) {
+				console.error("Failed to update image path:", error);
+				new Notice("Failed to update image path");
+			}
+		}
+		this.hideMenu(menu);
+	};
+
+	/*-----------------------------------------------------------------*/
+	/*                         OPEN IN NEW WINDOW                      */
+	/*-----------------------------------------------------------------*/
+
+	/**
+	 * Adds the "Open in new window" menu item.
+	 * @param menu - The Menu object to add the item to.
+	 * @param img - The HTMLImageElement that was right-clicked.
+	 */
+	addOpenInNewWindowMenuItem(menu: Menu, img: HTMLImageElement) {
+		menu.addItem((item) => {
+			item.setTitle("Open in new window")
+				.setIcon("square-arrow-out-up-right")
+				.onClick(async () => {
+					try {
+						const imagePath =
+							this.folderAndFilenameManagement.getImagePath(img);
+						if (imagePath) {
+							const file =
+								this.app.vault.getAbstractFileByPath(imagePath);
+							if (file instanceof TFile) {
+								const leaf =
+									this.app.workspace.getLeaf("window");
+								if (leaf) {
+									await leaf.openFile(file);
+								}
+							}
+						}
+					} catch (error) {
+						new Notice("Failed to open in new window");
+						console.error(error);
+					}
+				});
+		});
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                    OPEN WITH DEFAULT APP                        */
+	/*-----------------------------------------------------------------*/
+
+	/**
+	 * Adds the "Open with default app" menu item.
+	 * @param menu - The Menu object to add the item to.
+	 * @param img - The HTMLImageElement that was right-clicked.
+	 */
+	addOpenWithDefaultAppMenuItem(menu: Menu, img: HTMLImageElement) {
+		menu.addItem((item) => {
+			item.setTitle("Open with default app")
+				.setIcon("external-link")
+				.onClick(async () => {
+					await this.openImageWithDefaultApp(img);
+				});
+		});
+	}
+
+	/**
+	 * Opens the image file with the operating system's default app.
+	 * Only images stored in the vault can be opened.
+	 * @param img - The HTMLImageElement whose file needs to be opened.
+	 */
+	async openImageWithDefaultApp(img: HTMLImageElement) {
+		try {
+			const imagePath =
+				this.folderAndFilenameManagement.getImagePath(img);
+			const file = imagePath
+				? this.app.vault.getAbstractFileByPath(imagePath)
+				: null;
+			if (!(file instanceof TFile)) {
+				new Notice("Cannot open with default app: image is not a file in this vault");
+				return;
+			}
+
+			// openWithDefaultApp is undocumented and does nothing without a
+			// FileSystemAdapter, so check both instead of failing silently.
+			if (
+				!(this.app.vault.adapter instanceof FileSystemAdapter) ||
+				typeof this.app.openWithDefaultApp !== "function"
+			) {
+				new Notice("Open with default app is not available in this version of Obsidian");
+				return;
+			}
+
+			// Same call as Obsidian's own "Open in default app" menu: it goes
+			// through the active window and skips the unknown file type prompt.
+			await this.app.openWithDefaultApp(file.path, true);
+		} catch (error) {
+			new Notice("Failed to open with default app");
+			console.error(error);
+		}
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                        HELPER METHODS                           */
+	/*-----------------------------------------------------------------*/
+
+	/**
+	 * Detects if a line is a markdown table row (not a separator line).
+	 * A table row starts with `|` after trimming, but separator lines
+	 * (e.g., `|---|---|`) are excluded unless they contain an image.
+	 * @param line - The line to check.
+	 * @returns True if the line is a table data row.
+	 */
+	private isTableRow(line: string): boolean {
+		const trimmed = line.trim();
+		if (!trimmed.startsWith("|")) return false;
+		// Exclude separator lines like |---|---| unless they contain an image
+		return !/^\|[\s-:]+\|$/.test(trimmed) || trimmed.includes("!");
+	}
+
+	/**
+	 * Escapes unescaped pipe characters for use in table cells.
+	 * Avoids double-escaping already escaped pipes.
+	 * @param text - The text to escape.
+	 * @returns The text with unescaped pipes escaped as `\|`.
+	 */
+	private escapePipesForTable(text: string): string {
+		// Only escape pipes that are not already escaped
+		return escapeUnescapedPipes(text);
+	}
+
+	/**
+	 * Unescapes pipe characters for display in UI input fields.
+	 * Converts `\|` back to `|`.
+	 * @param text - The text to unescape.
+	 * @returns The text with escaped pipes unescaped.
+	 */
+	private unescapePipes(text: string): string {
+		return text.replace(/\\\|/g, "|");
+	}
+
+	/**
+	 * Normalizes an image path for consistent comparison.
+	 * Converts backslashes to forward slashes, replaces '%20' with spaces,
+	 * removes query parameters, converts to lowercase, and trims whitespace.
+	 *
+	 * @param path - The image path to normalize.
+	 * @returns The normalized image path, always starting with a '/'.
+	 */
+	/**
+	 * Whether a link's path, normalized, names the image's: the same path, or its end after a folder, as a
+	 * link by file name gives. "img/antipasta.png" ends with "pasta.png", but a link to "pasta.png" is
+	 * another image.
+	 */
+	private linkPathNamesImage(normalizedImagePath: string, normalizedLinkPath: string): boolean {
+		const image = normalizedImagePath.replace(/^\/+/, "");
+		const link = normalizedLinkPath.replace(/^\/+/, "");
+		if (!link) return false;
+		return image === link || image.endsWith(`/${link}`);
+	}
+
+	private normalizeImagePath(path: string): string {
+		if (!path) return "";
+
+		// Decode URL encoded characters first
+		let normalizedPath = decodeURIComponent(path);
+
+		// Remove any URL parameters
+		const [pathWithoutQuery] = normalizedPath.split("?");
+		normalizedPath = pathWithoutQuery;
+
+		// Convert backslashes to forward slashes
+		normalizedPath = normalizedPath.replace(/\\/g, "/");
+
+		// Handle spaces in paths
+		normalizedPath = normalizedPath.replace(/%20/g, " ");
+
+		// Ensure consistent leading slash
+		if (!normalizedPath.startsWith("/")) {
+			normalizedPath = `/${normalizedPath}`;
+		}
+
+		// Normalize any '../' or './' sequences
+		normalizedPath = normalizePath(normalizedPath);
+
+		return normalizedPath.toLowerCase();
+	}
+
+	/**
+	 * Finds the line number where the frontmatter section ends in the editor.
+	 *
+	 * @param editor - The Obsidian Editor instance.
+	 * @returns The line number of the frontmatter end, or -1 if not found.
+	 */
+	private findFrontmatterEnd(editor: Editor): number {
+		let inFrontmatter = false;
+		const lineCount = editor.lineCount();
+
+		for (let i = 0; i < lineCount; i++) {
+			const line = editor.getLine(i).trim();
+			if (line === "---") {
+				if (!inFrontmatter && i === 0) {
+					inFrontmatter = true;
+				} else if (inFrontmatter) {
+					return i;
+				}
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * Extracts the filename from an image link, handling both wiki and markdown formats.
+	 *
+	 * @param link - The full image link.
+	 * @returns The extracted filename, or null if not found.
+	 */
+	private extractFilenameFromLink(link: string): string | null {
+		const wikiMatch = link.match(/!\[\[\s*([^|\]]+?)\s*(?:\|[^\]]+)?\]\]/);
+		if (wikiMatch) {
+			// In tables, delimiter pipes may be written as \\|, which leaves a trailing '\\' in group 1.
+			return wikiMatch[1].trim().replace(/\\$/, "");
+		}
+
+		const markdownLink = parseMarkdownImageLink(link);
+		if (markdownLink) {
+			return markdownLink.path;
+		}
+
+		return null;
+	}
+
+	/**
+	 * The links in the note to the image the caption and size fields change: a vault image's by its
+	 * path, a web image's by its address. None for an image that is neither, such as a Base64 one.
+	 */
+	private async findLinksToImage(editor: Editor, img: HTMLImageElement): Promise<ImageMatch[]> {
+		const imagePath = this.getImagePathSafe(img);
+		if (imagePath) return this.findImageMatches(editor, imagePath, false);
+		const src = img.getAttribute("src") ?? "";
+		if (!/^https?:\/\//i.test(src)) return [];
+		return this.findImageMatches(editor, null, true, src);
+	}
+
+	/**
+	 * Whether a Markdown link's target gives this web address: the link may follow it with a title, or
+	 * encode it differently from the image's src.
+	 */
+	private isSameWebAddress(linkTarget: string, address: string): boolean {
+		const decoded = (value: string) => {
+			try {
+				return decodeURI(value);
+			} catch {
+				return value;
+			}
+		};
+		// A Markdown link's target holds no space: what follows one is the link's title
+		const [target] = linkTarget.trim().split(/\s+/);
+		return decoded(target) === decoded(address.trim());
+	}
+
+	/**
+	 * Finds image links in the editor's content based on the provided criteria.
+	 *
+	 * @param editor - The Obsidian Editor instance.
+	 * @param imagePath - The path of the image (for local images) or null (for external images).
+	 * @param isExternal - A flag indicating whether the image is external.
+	 * @param webAddress - For an external image, the address its links must give. Without it, every web
+	 *          image link matches (Cut and Delete image and link find web images this way).
+	 * @returns An array of objects, each containing the line number, line content, and full match
+	 *          for each matching image link found. Returns an empty array if no matches are found.
+	 */
+	private async findImageMatches(
+		editor: Editor,
+		imagePath: string | null,
+		isExternal: boolean,
+		webAddress?: string
+	): Promise<ImageMatch[]> {
+		// Helper function to resolve relative paths
+		const resolveRelativePath = (
+			linkPath: string,
+			activeFilePath: string
+		): string => {
+			const activeFileDir = vaultDirname(activeFilePath);
+			if (linkPath.startsWith("./") || linkPath.startsWith("../")) {
+				return normalizePath(joinVaultPath(activeFileDir, linkPath));
+			}
+			return normalizePath(linkPath);
+		};
+
+		const lineCount = editor.lineCount();
+		const frontmatterEnd = this.findFrontmatterEnd(editor);
+		const matches: ImageMatch[] = [];
+		// A link is listed once, even when more than one of the checks below finds it
+		const addMatch = (lineNumber: number, line: string, fullMatch: string, index: number) => {
+			if (!matches.some((found) => found.lineNumber === lineNumber && found.index === index)) {
+				matches.push({ lineNumber, line, fullMatch, index });
+			}
+		};
+		const activeFile = this.app.workspace.getActiveFile();
+
+		if (!activeFile) return matches;
+
+		for (let i = frontmatterEnd + 1; i < lineCount; i++) {
+			const line = editor.getLine(i);
+
+			// Check wiki-style links (![[path/to/image.png]])  Added ? after last ] to be non-greedy
+			const wikiMatches = [
+				...line.matchAll(/!\[\[([^\]]+?)(?:\|[^\]]+?)??\]\]/g),
+			];
+			for (const match of wikiMatches) {
+				const fullMatch = match[0].trim();
+
+				const filename = this.extractFilenameFromLink(fullMatch);
+				if (filename && !isExternal) {
+					const resolvedPath = resolveRelativePath(
+						filename,
+						activeFile.path
+					);
+
+					if (imagePath) {
+						const normalizedImagePath =
+							this.normalizeImagePath(imagePath);
+						const normalizedResolvedPath =
+							this.normalizeImagePath(resolvedPath);
+
+						if (this.linkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
+							addMatch(i, line, fullMatch, match.index);
+						}
+					}
+				}
+			}
+
+			// Check markdown-style links (![alt](path/to/image.png)). A path may hold brackets, be written
+			// in <…> or be followed by a title (#377, #447).
+			for (const markdownLink of findMarkdownImageLinks(line)) {
+				const { fullMatch, path: linkPath, index } = markdownLink;
+
+				if (!isExternal && linkPath) {
+					const resolvedPath = resolveRelativePath(
+						linkPath,
+						activeFile.path
+					);
+
+					if (imagePath) {
+						const normalizedImagePath =
+							this.normalizeImagePath(imagePath);
+						const normalizedResolvedPath =
+							this.normalizeImagePath(resolvedPath);
+
+						if (this.linkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
+							addMatch(i, line, fullMatch, index);
+						}
+
+						// Additional check for paths starting with ./
+						if (linkPath.startsWith("./")) {
+							const normalizedLinkPathWithoutDotSlash =
+								this.normalizeImagePath(linkPath.substring(2));
+							if (this.linkPathNamesImage(normalizedImagePath, normalizedLinkPathWithoutDotSlash)) {
+								addMatch(i, line, fullMatch, index);
+							}
+						}
+					}
+				} else if (
+					isExternal &&
+					(linkPath.startsWith("http://") ||
+						linkPath.startsWith("https://")) &&
+					(webAddress === undefined || this.isSameWebAddress(linkPath, webAddress))
+				) {
+					addMatch(i, line, fullMatch, index);
+				}
+			}
+		}
+
+		// Log all matches for debugging
+		// if (matches.length > 0) {
+		// 	console.log('All matches found:', matches);
+		// } else {
+		// 	console.log('No matches found for:', {
+		// 		imagePath,
+		// 		isExternal
+		// 	});
+		// }
+
+		return matches;
+	}
+
+	/**
+	 * Processes the first Base64 image found in the editor's content.
+	 *
+	 * @param editor - The Obsidian Editor instance.
+	 * @param src - The `src` attribute of the Base64 image to search for.
+	 * @param processor - A callback function to process the matched Base64 image.
+	 *                    This function takes the editor, line number, line content, and full match as arguments.
+	 * @returns True if a Base64 image was found and processed, false otherwise.
+	 */
+	private async processBase64Image(
+		editor: Editor,
+		src: string,
+		processor: (
+			editor: Editor,
+			lineNumber: number,
+			line: string,
+			fullMatch: string
+		) => Promise<void>
+	): Promise<boolean> {
+		const lineCount = editor.lineCount();
+		for (let i = 0; i < lineCount; i++) {
+			const line = editor.getLine(i);
+			const base64Matches = [
+				...line.matchAll(/<img\s+src="data:image\/[^"]+"\s*\/?>/g),
+			];
+
+			for (const match of base64Matches) {
+				if (match[0].includes(src)) {
+					await processor(editor, i, line, match[0]);
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Helper method to remove an image link from the editor.
+	 * @param editor - The Editor instance.
+	 * @param lineNumber - The line number where the match was found.
+	 * @param line - The line content.
+	 * @param fullMatch - The full matched text.
+	 * @param copyToClipboard - Whether to copy the text to clipboard before removing.
+	 */
+	private async removeImageLinkFromEditor(
+		editor: Editor,
+		lineNumber: number,
+		line: string,
+		fullMatch: string,
+		copyToClipboard: boolean,
+		readingViewFile: TFile | null = null
+	) {
+		if (copyToClipboard) {
+			await navigator.clipboard.writeText(fullMatch);
+		}
+		await this.removeImageLinks(
+			editor,
+			[{ lineNumber, line, fullMatch, index: line.indexOf(fullMatch) }],
+			readingViewFile
+		);
+	}
+
+	/**
+	 * Takes the matched links out of the note, each with the spaces after it. A line left with nothing
+	 * but white space goes too, except the note's last line, which is left empty. The links on a line go
+	 * from its right end and the lines from the bottom, so the places found for the others still hold.
+	 *
+	 * readingViewFile: the note, when it is open in Reading view (see writeLineChanges).
+	 */
+	private async removeImageLinks(
+		editor: Editor,
+		matches: ImageMatch[],
+		readingViewFile: TFile | null = null
+	): Promise<void> {
+		const byLine = new Map<number, ImageMatch[]>();
+		for (const match of matches) {
+			byLine.set(match.lineNumber, [...(byLine.get(match.lineNumber) ?? []), match]);
+		}
+		const lastLine = editor.lineCount() - 1;
+		const changes: LineChange[] = [];
+		for (const [lineNumber, lineMatches] of byLine) {
+			const before = editor.getLine(lineNumber);
+			let after = before;
+			for (const { fullMatch, index } of [...lineMatches].sort((left, right) => right.index - left.index)) {
+				if (!after.startsWith(fullMatch, index)) continue;
+				let end = index + fullMatch.length;
+				while (after[end] === " " || after[end] === "\t") end++;
+				after = `${after.slice(0, index)}${after.slice(end)}`;
+			}
+			if (after === before) continue;
+			const empty = after.trim() === "";
+			changes.push({ lineNumber, before, after: empty ? (lineNumber < lastLine ? null : "") : after });
+		}
+		await this.writeLineChanges(editor, changes, readingViewFile);
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                           CUT IMAGE                             */
+	/*-----------------------------------------------------------------*/
+
+	/**
+	 * Adds the "Cut" menu item.
+	 * @param menu - The Menu object to add the item to.
+	 * @param event - The MouseEvent object.
+	 */
+	addCutImageMenuItem(menu: Menu, event: MouseEvent) {
+		menu.addItem((item) => {
+			item.setTitle("Cut")
+				.setIcon("scissors")
+				.onClick(async () => {
+					await this.cutImageAndLinkFromNote(event);
+				});
+		});
+	}
+
+	/**
+	 * Cuts the image and its link from the note, copying the link to clipboard.
+	 * @param event - The MouseEvent object.
+	 */
+	async cutImageAndLinkFromNote(event: MouseEvent) {
+		const img = event.target as HTMLImageElement;
+		const src = img.getAttribute("src");
+		if (!src) return;
+
+		const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+		if (!activeView) {
+			new Notice("No active Markdown view found");
+			return;
+		}
+
+		try {
+			const { editor } = activeView;
+			const readingViewFile = activeView.getMode() === "preview" ? this.getFileFromView(activeView) : null;
+
+			if (src.startsWith("data:image/")) {
+				const found = await this.processBase64Image(
+					editor,
+					src,
+					async (editor, lineNumber, line, fullMatch) => {
+						await this.removeImageLinkFromEditor(
+							editor,
+							lineNumber,
+							line,
+							fullMatch,
+							true,
+							readingViewFile
+						);
+					}
+				);
+				if (!found) {
+					new Notice("Failed to find Base64 image link");
+				}
+				return;
+			}
+
+			const imagePath =
+				src.startsWith("http://") || src.startsWith("https://")
+					? null
+					: this.folderAndFilenameManagement.getImagePath(img);
+
+			const isExternal = !imagePath;
+
+			// Use the modified findImageMatches
+			const matches = await this.findImageMatches(
+				editor,
+				imagePath,
+				isExternal
+			);
+
+			if (matches.length === 0) {
+				new Notice("Failed to find image link in the current note.");
+				return;
+			}
+
+			const handleConfirmation = async () => {
+				// the first link: for links to one image, the one at the top of the note
+				await navigator.clipboard.writeText(matches[0].fullMatch);
+				await this.removeImageLinks(editor, matches, readingViewFile);
+				new Notice(
+					"Image link(s) cut from note and copied to clipboard"
+				);
+			};
+
+		if (matches.length > 1) {
+				// Show confirmation modal
+				new ConfirmDialog(
+					this.app,
+					"Confirm Cut",
+					`Found ${matches.length} matching image links inside current note. Do you want to cut all of them?`,
+					"Cut",
+					() => {
+						handleConfirmation().catch((error: unknown) => {
+							console.error("Failed to cut image links:", error);
+							new Notice("Failed to cut. See console for details.");
+						});
+					}
+				).open();
+			} else {
+				// Proceed directly if only one match
+				await handleConfirmation();
+			}
+		} catch (error) {
+			console.error("Error cutting image:", error);
+			new Notice("Failed to cut image. Check console for details.");
+		}
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                          COPY IMAGE                             */
+	/*-----------------------------------------------------------------*/
+
+	/**
+	 * Adds the "Copy image" menu item.
+	 * @param menu - The Menu object to add the item to.
+	 * @param event - The MouseEvent object.
+	 */
+	addCopyImageMenuItem(menu: Menu, event: MouseEvent) {
+		menu.addItem((item: MenuItem) =>
+			item
+				.setTitle("Copy image")
+				.setIcon("copy")
+				.onClick(async () => {
+					await this.copyImageToClipboard(event);
+				})
+		);
+	}
+
+	/**
+	 * Copies the image to the clipboard, as a PNG: the clipboard takes no other image format.
+	 * @param event - The MouseEvent object.
+	 */
+	async copyImageToClipboard(event: MouseEvent) {
+		const png = await this.shownImageAsPng(event.target as HTMLImageElement, "Failed to load image for clipboard");
+		if (!png) return;
+		try {
+			await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+			new Notice("Image copied to clipboard");
+		} catch (error) {
+			console.error("Failed to copy image:", error);
+			new Notice("Failed to copy image to clipboard");
+		}
+	}
+
+	/**
+	 * The PNG to copy for an image in a note, read from its file or the web rather than loaded from its
+	 * address (see shownImageToPng). Null, after a notice that says so, when there is none.
+	 * @param img - The image.
+	 * @param failure - The notice to give when there is no image to copy.
+	 */
+	private async shownImageAsPng(img: HTMLImageElement, failure: string): Promise<Blob | null> {
+		try {
+			return await shownImageToPng(this.app, img, (image) => this.folderAndFilenameManagement.getImagePath(image));
+		} catch (error) {
+			console.error(`${failure}:`, error);
+			new Notice(failure);
+			return null;
+		}
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                      COPY BASE64 IMAGE                          */
+	/*-----------------------------------------------------------------*/
+
+	/**
+	 * Adds the "Copy as Base64 encoded image" menu item.
+	 * @param menu - The Menu object to add the item to.
+	 * @param event - The MouseEvent object.
+	 */
+	addCopyBase64ImageMenuItem(menu: Menu, event: MouseEvent) {
+		menu.addItem((item: MenuItem) =>
+			item
+				.setTitle("Copy as Base64 encoded image")
+				.setIcon("copy")
+				.onClick(() => {
+					void this.copyImageAsBase64(event);
+				})
+		);
+	}
+
+	/**
+	 * Copies the image to the clipboard as an <img> whose src is a Base64 data URL of a PNG.
+	 * @param event - The MouseEvent object.
+	 */
+	async copyImageAsBase64(event: MouseEvent) {
+		const png = await this.shownImageAsPng(event.target as HTMLImageElement, "Failed to load image for base64 copy");
+		if (!png) return;
+		try {
+			await navigator.clipboard.writeText(`<img src="${await pngToDataUrl(png)}"/>`);
+			new Notice("Image copied to clipboard as Base64");
+		} catch (error) {
+			console.error("Failed to copy image as Base64:", error);
+			new Notice("Failed to copy image as Base64");
+		}
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                            Convert/Compress                     */
+	/*-----------------------------------------------------------------*/
+
+	/**
+	 * Adds the "Convert/Compress" menu item.
+	 *
+	 * @param menu - The Menu object to add the item to.
+	 * @param img - The HTMLImageElement representing the image.
+	 * @param event - The MouseEvent representing the context menu event.
+	 */
+	addProcessImageMenuItem(
+		menu: Menu,
+		img: HTMLImageElement,
+		event: MouseEvent
+	) {
+		menu.addItem((item) => {
+			item.setTitle("Convert/compress...")
+				.setIcon("cog")
+				.onClick(async () => {
+					try {
+						// Ensure there is an active markdown view
+						const activeView =
+							this.app.workspace.getActiveViewOfType(
+								MarkdownView
+							);
+					if (!activeView) {
+						new Notice("No active Markdown view");
+						return;
+					}
+
+					// Get the current note being viewed
+					const currentFile = activeView.file;
+					if (!currentFile) {
+						new Notice("No current file found");
+							return;
+						}
+
+						// Extract the filename from the img's src attribute
+						const srcAttribute = img.getAttribute("src");
+						if (!srcAttribute) {
+							new Notice(
+								"No source attribute found on the image"
+							);
+							return;
+						}
+
+						// Decode the filename from the src attribute
+						const filename = decodeURIComponent(
+							srcAttribute.split("?")[0].split("/").pop() || ""
+						);
+						if (!filename) {
+							new Notice(
+								"Unable to extract filename from the image source"
+							);
+							return;
+						}
+
+						// Search for matching files in the vault
+						const matchingFiles = this.app.vault
+							.getFiles()
+							.filter((file) => file.name === filename);
+						if (matchingFiles.length === 0) {
+							console.error(
+								"No matching files found for:",
+								filename
+							);
+							new Notice(`Unable to find image: ${filename}`);
+							return;
+						}
+
+						// If multiple matches, prefer files in the same folder as the current note
+						const file =
+							matchingFiles.length === 1
+								? matchingFiles[0]
+								: matchingFiles.find((fileItem) => {
+										const parentPath =
+											currentFile.parent?.path;
+										return parentPath
+											? fileItem.path.startsWith(
+													parentPath
+											  )
+											: false;
+								  }) || matchingFiles[0];
+
+						// Process the found file
+						if (file instanceof TFile) {
+							new ProcessSingleImageModal(
+								this.app,
+								this.plugin,
+								file
+							).open();
+					} else {
+						new Notice("Not a valid image file");
+					}
+					} catch (error) {
+						console.error("Error processing image:", error);
+						new Notice("Error processing image");
+					}
+				});
+		});
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                            CROP                                 */
+	/*-----------------------------------------------------------------*/
+
+	/**
+	 * Adds the "Crop/Rotate/Flip" menu item.
+	 * @param menu - The Menu object to add the item to.
+	 * @param img - The HTMLImageElement that was right-clicked.
+	 */
+	addCropRotateFlipMenuItem(menu: Menu, img: HTMLImageElement) {
+		menu.addItem((item) => {
+			item.setTitle("Crop/rotate/flip")
+				.setIcon("scissors")
+				.onClick(async () => {
+					// Get the active markdown view
+					const activeView =
+						this.app.workspace.getActiveViewOfType(MarkdownView);
+					if (!activeView) {
+						new Notice("No active Markdown view");
+						return;
+					}
+
+					// Get the current file (note) being viewed
+					const currentFile = activeView.file;
+					if (!currentFile) {
+						new Notice("No current file found");
+						return;
+					}
+
+					// Get the filename from the src attribute
+					const srcAttribute = img.getAttribute("src");
+					if (!srcAttribute) {
+						new Notice("No source attribute found");
+						return;
+					}
+
+					// Extract just the filename
+					const filename = decodeURIComponent(
+						srcAttribute.split("?")[0].split("/").pop() || ""
+					);
+
+					// Search for the file in the vault
+					const matchingFiles = this.app.vault
+						.getFiles()
+						.filter((file) => file.name === filename);
+
+					if (matchingFiles.length === 0) {
+						console.error("No matching files found for:", filename);
+						new Notice(`Unable to find image: ${filename}`);
+						return;
+					}
+
+					// If multiple matches, try to find the one in the same folder as the current note
+					const file =
+						matchingFiles.length === 1
+							? matchingFiles[0]
+							: matchingFiles.find((fileItem) => {
+									// Get the parent folder of the current file
+									const parentPath = currentFile.parent?.path;
+									return parentPath
+										? fileItem.path.startsWith(parentPath)
+										: false;
+							  }) || matchingFiles[0];
+
+					if (file instanceof TFile) {
+						new Crop(this.app, file, this.plugin.settings.metadataMode).open();
+					} else {
+						new Notice("Unable to locate image file");
+					}
+				});
+		});
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                      Image Annotation                           */
+	/*-----------------------------------------------------------------*/
+
+	addAnnotateImageMenuItem(menu: Menu, img: HTMLImageElement) {
+		menu.addItem((item) => {
+			item.setTitle("Annotate image")
+				.setIcon("pencil")
+				.onClick(async () => {
+					try {
+						// Get the active markdown view
+						const activeView =
+						this.app.workspace.getActiveViewOfType(
+							MarkdownView
+						);
+					if (!activeView) {
+						new Notice("No active Markdown view");
+						return;
+					}
+
+					// Get the current file (note) being viewed
+					const currentFile = activeView.file;
+					if (!currentFile) {
+						new Notice("No current file found");
+						return;
+					}
+
+					// Get the filename from the src attribute
+					const srcAttribute = img.getAttribute("src");
+					if (!srcAttribute) {
+						new Notice("No source attribute found");
+							return;
+						}
+
+						// Extract just the filename
+						const filename = decodeURIComponent(
+							srcAttribute.split("?")[0].split("/").pop() || ""
+						);
+						// console.log('Extracted filename:', filename);
+
+						// Search for the file in the vault
+						const matchingFiles = this.app.vault
+							.getFiles()
+							.filter((file) => file.name === filename);
+
+						if (matchingFiles.length === 0) {
+							console.error(
+								"No matching files found for:",
+								filename
+							);
+							new Notice(`Unable to find image: ${filename}`);
+							return;
+						}
+
+						// If multiple matches, try to find the one in the same folder as the current note
+						const file =
+							matchingFiles.length === 1
+								? matchingFiles[0]
+								: matchingFiles.find((fileItem) => {
+										// Get the parent folder of the current file
+										const parentPath =
+											currentFile.parent?.path;
+										return parentPath
+											? fileItem.path.startsWith(
+													parentPath
+											  )
+											: false;
+								  }) || matchingFiles[0];
+
+						if (file instanceof TFile) {
+							// console.log('Found file:', file.path);
+							new ImageAnnotationModal(
+								this.app,
+								this.plugin,
+								file
+							).open();
+						} else {
+							new Notice("Unable to locate image file");
+						}
+					} catch (error) {
+						console.error("Image location error:", error);
+						new Notice("Error processing image path");
+					}
+				});
+		});
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                      SHOW IN NAVIGATION                         */
+	/*-----------------------------------------------------------------*/
+
+	/**
+	 * Adds the "Show in navigation" menu item.
+	 * @param menu - The Menu object to add the item to.
+	 * @param img - The HTMLImageElement whose file needs to be shown.
+	 */
+	addShowInNavigationMenuItem(menu: Menu, img: HTMLImageElement) {
+		menu.addItem((item) => {
+			item.setTitle("Show in navigation")
+				.setIcon("folder-open")
+				.onClick(async () => {
+					await this.showImageInNavigation(img);
+				});
+		});
+	}
+
+	/**
+	 * Shows the image file in the navigation pane.
+	 * @param img - The HTMLImageElement whose file needs to be shown.
+	 */
+	async showImageInNavigation(img: HTMLImageElement) {
+		try {
+			const imagePath =
+				this.folderAndFilenameManagement.getImagePath(img);
+			if (imagePath) {
+				const file = this.app.vault.getAbstractFileByPath(imagePath);
+				if (file instanceof TFile) {
+					// First, try to get existing file explorer
+					let [fileExplorerLeaf] =
+						this.app.workspace.getLeavesOfType("file-explorer");
+
+					// If file explorer isn't open, create it
+					if (!fileExplorerLeaf) {
+						const newLeaf = this.app.workspace.getLeftLeaf(false);
+						if (newLeaf) {
+							await newLeaf.setViewState({
+								type: "file-explorer",
+							});
+							fileExplorerLeaf = newLeaf;
+						}
+					}
+
+					// Proceed only if we have a valid leaf
+					if (fileExplorerLeaf) {
+						// Ensure the left sidebar is expanded
+						if (this.app.workspace.leftSplit) {
+							this.app.workspace.leftSplit.expand();
+						}
+
+						// Now reveal the file using internal file explorer API
+						const fileExplorerView = fileExplorerLeaf.view as FileExplorerView;
+						fileExplorerView.revealInFolder?.(file);
+					}
+				}
+			}
+		} catch (error) {
+			new Notice("Failed to show in navigation");
+			console.error(error);
+		}
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                  SHOW IN SYSTEM EXPLORER                        */
+	/*-----------------------------------------------------------------*/
+	/**
+	 * Adds the "Show in system explorer" menu item.
+	 * @param menu - The Menu object to add the item to.
+	 * @param img - The HTMLImageElement whose file needs to be shown in the system explorer.
+	 */
+	addShowInSystemExplorerMenuItem(menu: Menu, img: HTMLImageElement) {
+		menu.addItem((item) => {
+			item.setTitle("Show in system explorer")
+				.setIcon("arrow-up-right")
+				.onClick(async () => {
+					await this.showImageInSystemExplorer(img);
+				});
+		});
+	}
+
+	/**
+	 * Shows the image file in the system explorer.
+	 * @param img - The HTMLImageElement whose file needs to be shown in the system explorer.
+	 */
+	async showImageInSystemExplorer(img: HTMLImageElement) {
+		try {
+			const imagePath =
+				this.folderAndFilenameManagement.getImagePath(img);
+			if (imagePath) {
+				// Use the Obsidian API to reveal the file in the system explorer
+				await this.app.showInFolder(imagePath);
+			}
+		} catch (error) {
+			new Notice("Failed to show in system explorer");
+			console.error(error);
+		}
+	}
+
+	/*-----------------------------------------------------------------*/
+	/*                  DELETE IMAGE AND LINK                          */
+	/*-----------------------------------------------------------------*/
+
+	/**
+	 * Adds the "Delete Image and Link" menu item.
+	 * @param menu - The Menu object to add the item to.
+	 * @param event - The MouseEvent object.
+	 */
+	addDeleteImageAndLinkMenuItem(menu: Menu, event: MouseEvent) {
+		menu.addItem((item) => {
+			item.setTitle("Delete image and link")
+				.setIcon("trash")
+				.onClick(async () => {
+					await this.deleteImageAndLinkFromNote(event);
+				});
+		});
+	}
+
+	/**
+	 * Deletes both the image file and its link from the note.
+	 * @param event - The MouseEvent object.
+	 */
+	async deleteImageAndLinkFromNote(event: MouseEvent) {
+		const img = event.target as HTMLImageElement;
+		const src = img.getAttribute("src");
+		if (!src) return;
+
+		const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+		if (!activeView) {
+			new Notice("No active Markdown view found");
+			return;
+		}
+
+		try {
+			const { editor } = activeView;
+			const readingViewFile = activeView.getMode() === "preview" ? this.getFileFromView(activeView) : null;
+
+			if (src.startsWith("data:image/")) {
+				const found = await this.processBase64Image(
+					editor,
+					src,
+					async (editor, lineNumber, line, fullMatch) => {
+						await this.removeImageLinkFromEditor(
+							editor,
+							lineNumber,
+							line,
+							fullMatch,
+							false,
+							readingViewFile
+						);
+					}
+				);
+			if (!found) {
+				new Notice("Failed to find Base64 image link");
+			}
+				return;
+			}
+
+			const imagePath =
+				src.startsWith("http://") || src.startsWith("https://")
+					? null
+					: this.folderAndFilenameManagement.getImagePath(img);
+
+			const isExternal = !imagePath;
+			const matches = await this.findImageMatches(
+				editor,
+				imagePath,
+				isExternal
+			);
+
+			if (matches.length === 0) {
+				new Notice("Failed to find image link in the current note.");
+				return;
+			}
+
+			// findImageMatches lists each link once, by its place: two links on one line are two matches
+			const handleConfirmation = async () => {
+				await this.removeImageLinks(editor, matches, readingViewFile);
+
+				new Notice("Image link(s) removed from note");
+
+				// Delete the actual image file if it exists in the vault
+				if (imagePath) {
+					const imageFile =
+						this.app.vault.getAbstractFileByPath(imagePath);
+					if (imageFile instanceof TFile) {
+						// Use FileManager.trashFile instead of direct deletion so that Obsidian's
+						// file deletion settings are honored (e.g., "Move to system trash" vs
+						// "Permanently delete").
+						await this.app.fileManager.trashFile(imageFile);
+						new Notice("Image file moved to trash");
+					}
+				}
+			};
+
+			// Show info in confirmation MODAL if more than 1 UNIQUE image were found
+			if (matches.length > 1) {
+				// Build the details as a DocumentFragment
+				const detailsFragment = createFragment((fragment) => {
+					const messageContainer = fragment.createDiv();
+					messageContainer.createEl("p", {
+						text: `Found ${matches.length} unique matching image links inside current note. Do you want to delete all of them?`,
+					});
+
+					matches.forEach((match, index) => {
+						const lineNumber = match.lineNumber + 1;
+						const lineContent = match.line.trim();
+						messageContainer
+							.createDiv({ cls: "image-converter-confirm-detail" })
+							.createSpan({ text: `  ${index + 1}. Line ${lineNumber}: ${lineContent}` });
+					});
+				});
+
+				new ConfirmDialog(
+					this.app,
+					"Confirm Delete",
+					detailsFragment,
+					"Delete",
+					() => {
+						handleConfirmation().catch((error: unknown) => {
+							console.error("Failed to delete image:", error);
+							new Notice("Failed to delete. See console for details.");
+						});
+					}
+				).open();
+			} else {
+				// One link: no need to ask
+				await handleConfirmation();
+			}
+		} catch (error) {
+			console.error("Error deleting image:", error);
+			new Notice("Failed to delete image. Check console for details.");
+		}
+	}
+
+	onunload() {
+		super.onunload(); // Important! Calls Component's cleanup
+		this.closeCurrentMenu();
+		this.contextMenuRegistered = false;
+	}
+}

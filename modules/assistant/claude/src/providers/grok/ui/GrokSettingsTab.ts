@@ -1,0 +1,300 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+import { Notice, Setting } from 'obsidian';
+
+import { probeCliInstallation } from '@/core/providers/cli/CliInstallationProbe';
+import { getRuntimeEnvironmentVariables } from '@/core/providers/providerEnvironment';
+import { settingsText } from '@/i18n/settingsText';
+import { GROK_PROVIDER_ICON } from '@/shared/icons';
+import { renderCliInstallationSetting } from '@/shared/settings/CliInstallationSetting';
+
+import { ProviderSettingsCoordinator } from '../../../core/providers/ProviderSettingsCoordinator';
+import { ProviderWorkspaceRegistry } from '../../../core/providers/ProviderWorkspaceRegistry';
+import type {
+  ProviderSettingsTabRenderer,
+  ProviderSettingsTabRendererContext,
+} from '../../../core/providers/types';
+import type { ClaudianSettings } from '../../../core/types';
+import { t } from '../../../i18n/i18n';
+import { renderEnvironmentSettingsSection } from '../../../shared/settings/EnvironmentSettingsSection';
+import type { ProviderEnablementSettingOptions } from '../../../shared/settings/ProviderEnablementSetting';
+import {
+  renderLastEnabledProviderWarning,
+  renderProviderModelEnablementWarning,
+} from '../../../shared/settings/ProviderModelEnablementWarning';
+import {
+  type ProviderModelPickerModel,
+  type ProviderModelPickerState,
+  renderProviderModelPicker,
+} from '../../../shared/settings/ProviderModelPicker';
+import { getHostnameKey } from '../../../utils/env';
+import { normalizeConfiguredCliPath } from '../../../utils/path';
+import type { GrokWorkspaceServices } from '../app/GrokWorkspaceServices';
+import type { GrokDiscoveredModel } from '../models';
+import {
+  clearCurrentGrokCatalog,
+  getGrokProviderSettings,
+  getOrderedGrokVisibleModelIds,
+  normalizeGrokVisibleModels,
+  updateGrokProviderSettings,
+  updateGrokVisibleModels,
+} from '../settings';
+
+const GROK_PROVIDER_ID = 'grok' as const;
+
+export const grokSettingsTabRenderer: ProviderSettingsTabRenderer = {
+  render(container, context) {
+    const settingsBag = context.plugin.settings as unknown as Record<string, unknown>;
+    const hostnameKey = getHostnameKey();
+    const workspace = getGrokWorkspaceServices();
+
+    const refreshModelCatalog = async (): Promise<'empty' | 'failed' | 'loaded'> => {
+      const result = await workspace.refreshModelCatalog();
+      if (result.diagnostics) {
+        new Notice(settingsText("Grok model discovery failed: {0}", [result.diagnostics]));
+        return 'failed';
+      }
+      modelWarning.context.notifyProviderModelOptionsChanged(GROK_PROVIDER_ID);
+      return (getGrokProviderSettings(settingsBag).currentCatalog?.models.length ?? 0) > 0
+        ? 'loaded'
+        : 'empty';
+    };
+
+    const enablement: Omit<ProviderEnablementSettingOptions, 'container' | 'description'> = {
+      getValue: () => getGrokProviderSettings(settingsBag).enabled,
+      name: t('settings.providerEnablement.name', { provider: 'Grok' }),
+      onChange: async (enabled) => {
+        if (!ProviderSettingsCoordinator.canApplyProviderEnablement(
+          settingsBag,
+          GROK_PROVIDER_ID,
+          enabled,
+        )) {
+          lastProviderWarning.showFor();
+          return;
+        }
+
+        let accepted = true;
+        await context.plugin.runProviderExecutionTransition(
+          [GROK_PROVIDER_ID],
+          async () => context.plugin.mutateSettings((settings) => {
+            accepted = ProviderSettingsCoordinator.applyProviderEnablement(
+              settings,
+              GROK_PROVIDER_ID,
+              enabled,
+            );
+          }),
+        );
+        if (accepted) {
+          lastProviderWarning.hide();
+        } else {
+          lastProviderWarning.showFor();
+        }
+        modelWarning.context.notifyProviderModelOptionsChanged(GROK_PROVIDER_ID);
+      },
+    };
+
+    const installationContainer = container.createDiv();
+    const lastProviderWarning = renderLastEnabledProviderWarning(container);
+
+    const modelWarning = renderProviderModelEnablementWarning(container, context, {
+      getHasEnabledModels: () => {
+        const current = getGrokProviderSettings(settingsBag);
+        return (current.visibleModels ?? current.currentCatalog?.models ?? []).length > 0;
+      },
+      getIsEnabled: () => getGrokProviderSettings(settingsBag).enabled,
+      providerId: GROK_PROVIDER_ID,
+      providerName: 'Grok',
+    });
+
+    renderCliInstallationSetting({
+      cliName: 'Grok CLI',
+      icon: GROK_PROVIDER_ICON,
+      inspect: async () => {
+        const settings = context.plugin.settings as unknown as Record<string, unknown>;
+        const config = getGrokProviderSettings(settings);
+        return probeCliInstallation({
+          path: await context.plugin.getResolvedProviderCliPath('grok'),
+          configuredPath: config.cliPathsByHost[hostnameKey] || config.cliPath,
+          args: ['--version'],
+          env: { ...process.env, ...getRuntimeEnvironmentVariables(settings, 'grok') },
+        });
+      },
+      container: installationContainer,
+      enablement,
+      getValue: () => {
+        const current = getGrokProviderSettings(settingsBag);
+        return current.cliPathsByHost[hostnameKey] ?? current.cliPath ?? '';
+      },
+      name: settingsText('CLI path'),
+      onChange: async (value) => {
+        const cliPathsByHost = {
+          ...getGrokProviderSettings(settingsBag).cliPathsByHost,
+        };
+        if (value) {
+          cliPathsByHost[hostnameKey] = value;
+        } else {
+          delete cliPathsByHost[hostnameKey];
+        }
+        const mutation = (settings: ClaudianSettings): void => {
+          updateGrokProviderSettings(settings, {
+            cliPath: '',
+            cliPathsByHost,
+          });
+          clearCurrentGrokCatalog(settings);
+        };
+        await context.plugin.applyProviderRuntimeSettings(
+          [GROK_PROVIDER_ID],
+          mutation,
+          () => workspace.cliResolver.reset(),
+        );
+        modelWarning.context.notifyProviderModelOptionsChanged(GROK_PROVIDER_ID);
+      },
+      placeholder: process.platform === 'win32'
+        ? 'C:\\Users\\you\\AppData\\Roaming\\npm\\grok.cmd'
+        : '/usr/local/bin/grok',
+      validate: validateCliPath,
+    });
+
+    new Setting(container).setName(settingsText('Models')).setHeading();
+    renderGrokModelPicker(container, modelWarning.context, settingsBag, refreshModelCatalog);
+
+    new Setting(container).setName(t('settings.agentSkills.sectionTitle')).setHeading();
+    context.renderAgentSkillSettings(container, GROK_PROVIDER_ID);
+
+    new Setting(container).setName(settingsText('Commands')).setHeading();
+    context.renderHiddenProviderCommandSetting(container, GROK_PROVIDER_ID, {
+      name: settingsText('Hidden Grok commands'),
+      desc: settingsText('Hide runtime commands advertised by Grok from the command dropdown. Enter names without the leading slash, one per line.'),
+      placeholder: 'compact\nreview',
+    });
+
+    renderEnvironmentSettingsSection({
+      container,
+      desc: settingsText('Environment variables passed only to Grok. Custom-model secrets stay in this provider scope and are referenced from native config by env_key.'),
+      heading: settingsText('Environment'),
+      name: settingsText('Grok environment variables'),
+      placeholder: 'GROK_HOME=/path/to/grok-home\nGROK_DEFAULT_MODEL=grok-code-fast-1',
+      plugin: context.plugin,
+      renderCustomContextLimits: target => context.renderCustomContextLimits(target, GROK_PROVIDER_ID),
+      scope: 'provider:grok',
+    });
+  },
+};
+
+function renderGrokModelPicker(
+  container: HTMLElement,
+  context: ProviderSettingsTabRendererContext,
+  settingsBag: Record<string, unknown>,
+  loadCatalog: () => Promise<'empty' | 'failed' | 'loaded'>,
+): void {
+  const getState = (): ProviderModelPickerState => {
+    const settings = getGrokProviderSettings(settingsBag);
+    const catalogModels = settings.currentCatalog?.models ?? [];
+    const selectedIds = getOrderedGrokVisibleModelIds(settings);
+    return {
+      aliases: settings.modelAliases,
+      discoveredCount: catalogModels.length,
+      models: buildGrokPickerModels(catalogModels, selectedIds),
+      selectedIds,
+    };
+  };
+
+  renderProviderModelPicker({
+    checkCatalogFreshnessWhenCached: true,
+    container,
+    emptyCatalogText: settingsText('No Grok models discovered yet. Run `grok login` if needed, then click Discover.'),
+    failedCatalogText: settingsText('Could not load the Grok model catalog. Check the CLI path, account login, and custom-model environment, then try again.'),
+    getState,
+    initiallyOpen: (getGrokProviderSettings(settingsBag).currentCatalog?.models.length ?? 0) === 0,
+    loadCatalog: async () => loadCatalog(),
+    loadingCatalogText: settingsText('Loading the Grok model catalog...'),
+    modifier: 'grok',
+    async onAliasesChange(modelAliases) {
+      await context.plugin.mutateSettings((settings) => {
+        updateGrokProviderSettings(settings, { modelAliases });
+      });
+      context.notifyProviderModelOptionsChanged(GROK_PROVIDER_ID);
+    },
+    async onSelectedIdsChange(selectedIds) {
+      const current = getGrokProviderSettings(settingsBag);
+      const models = current.currentCatalog?.models ?? [];
+      const allowedIds = new Set(models.map(model => model.rawId));
+      const normalized = normalizeGrokVisibleModels(selectedIds, allowedIds, models.length > 0);
+      const nextVisibleModels = normalized;
+      if (sameOptionalList(current.visibleModels, nextVisibleModels)) {
+        return;
+      }
+      await context.plugin.mutateSettings((settings) => {
+        updateGrokVisibleModels(settings, nextVisibleModels);
+      });
+      context.notifyProviderModelOptionsChanged(GROK_PROVIDER_ID);
+    },
+    providerName: 'Grok',
+    searchPlaceholder: settingsText('Filter by model name, description, or alias ID...'),
+  });
+}
+
+function buildGrokPickerModels(
+  catalogModels: GrokDiscoveredModel[],
+  selectedIds: string[],
+): ProviderModelPickerModel[] {
+  const models: ProviderModelPickerModel[] = catalogModels.map(model => ({
+    description: model.description,
+    id: model.rawId,
+    isAvailable: true,
+    name: model.displayName,
+  }));
+  const catalogIds = new Set(catalogModels.map(model => model.rawId));
+  for (const rawId of selectedIds) {
+    if (catalogIds.has(rawId)) {
+      continue;
+    }
+    models.push({
+      description: settingsText('Selected model'),
+      id: rawId,
+      isAvailable: false,
+      name: rawId,
+      unavailableMessage: settingsText('Not currently reported by Grok'),
+    });
+  }
+  return models;
+}
+
+function sameOptionalList(left: string[] | null, right: string[] | null): boolean {
+  if (left === null || right === null) {
+    return left === right;
+  }
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function validateCliPath(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const expandedPath = normalizeConfiguredCliPath(trimmed);
+  if (!path.posix.isAbsolute(expandedPath) && !path.win32.isAbsolute(expandedPath)) {
+    return settingsText('Path must be absolute');
+  }
+  try {
+    if (!fs.existsSync(expandedPath)) {
+      return settingsText('Path does not exist');
+    }
+    if (!fs.statSync(expandedPath).isFile()) {
+      return settingsText('Path must point to a file');
+    }
+    if (process.platform !== 'win32') {
+      fs.accessSync(expandedPath, fs.constants.X_OK);
+    }
+  } catch {
+    return process.platform === 'win32'
+      ? settingsText('Path is not accessible')
+      : settingsText('Path must be executable');
+  }
+  return null;
+}
+
+function getGrokWorkspaceServices(): GrokWorkspaceServices {
+  return ProviderWorkspaceRegistry.requireServices(GROK_PROVIDER_ID) as GrokWorkspaceServices;
+}

@@ -1,0 +1,9 @@
+{
+  "id": "notes-workbench",
+  "name": "写作工坊 · 文稿与发布",
+  "version": "0.5.0",
+  "minAppVersion": "1.13.0",
+  "description": "统一写作排版、文稿预览、PDF 与博客发布，并提供库内私密文档。",
+  "author": "Neon",
+  "isDesktopOnly": true
+}

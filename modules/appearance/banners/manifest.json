@@ -1,0 +1,9 @@
+{
+  "id": "notes-banners",
+  "name": "写作工坊 · 横幅",
+  "description": "为笔记添加横幅和图标。",
+  "version": "1.1.0",
+  "minAppVersion": "0.13.21",
+  "author": "Personal Writing Workbench",
+  "isDesktopOnly": true
+}

@@ -1,0 +1,36 @@
+{
+  "name": "notes-search",
+  "version": "1.0.0",
+  "description": "A search engine for Obsidian",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node ../../../scripts/build-suite.mjs notes-search",
+    "test": "vitest run --coverage.enabled=false"
+  },
+  "keywords": [],
+  "author": "Simon Cambier",
+  "license": "GPL-3",
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@vitest/coverage-v8": "4.1.12",
+    "eslint": "9.39.5",
+    "eslint-plugin-obsidianmd": "0.6.0",
+    "globals": "17.15.0",
+    "jsdom": "30.1.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "4.1.12"
+  },
+  "dependencies": {
+    "cancelable-promise": "^4.3.1",
+    "dexie": "4.4.2",
+    "es-toolkit": "1.52.0",
+    "markdown-link-extractor": "^4.0.4",
+    "minisearch": "7.1.0",
+    "pure-md5": "^0.1.14",
+    "search-query-parser": "^1.6.0",
+    "svelte": "5.61.1"
+  },
+  "packageManager": "pnpm@11.17.0",
+  "private": true
+}

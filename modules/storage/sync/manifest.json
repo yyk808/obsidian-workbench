@@ -1,0 +1,9 @@
+{
+  "id": "notes-sync",
+  "name": "写作工坊 · 同步",
+  "version": "1.1.1",
+  "minAppVersion": "0.13.21",
+  "description": "统一维护的远程同步与本地诊断，支持 S3、WebDAV、Dropbox、OneDrive 和 Webdis。",
+  "author": "Personal Writing Workbench",
+  "isDesktopOnly": true
+}

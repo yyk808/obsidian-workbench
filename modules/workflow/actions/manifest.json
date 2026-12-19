@@ -1,0 +1,9 @@
+{
+  "id": "notes-actions",
+  "name": "写作工坊 · 仓库动作",
+  "version": "0.3.0",
+  "minAppVersion": "1.13.0",
+  "description": "用可配置动作连接 Obsidian 命令和本地程序，并从工具栏、命令面板或快捷键调用。",
+  "author": "Neon",
+  "isDesktopOnly": true
+}

@@ -1,0 +1,9 @@
+{
+  "id": "notes-images",
+  "name": "写作工坊 · 图片",
+  "version": "1.3.0",
+  "minAppVersion": "1.13.6",
+  "description": "统一图片编辑、双图床随机发布、可用性检查与失效维护；始终保留本地图片。",
+  "author": "Personal Writing Workbench",
+  "isDesktopOnly": true
+}

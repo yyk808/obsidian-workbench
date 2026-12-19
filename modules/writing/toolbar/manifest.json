@@ -1,0 +1,9 @@
+{
+  "id": "notes-toolbar",
+  "name": "写作工坊 · 编辑工具栏",
+  "version": "1.2.0",
+  "minAppVersion": "1.4.5",
+  "description": "按写作习惯安排编辑命令与工具栏外观。",
+  "author": "Personal Writing Workbench",
+  "isDesktopOnly": true
+}

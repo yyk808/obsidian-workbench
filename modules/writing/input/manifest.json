@@ -1,0 +1,9 @@
+{
+  "id": "notes-input",
+  "name": "写作工坊 · 输入",
+  "version": "1.2.0",
+  "minAppVersion": "0.15.0",
+  "description": "温和的输入补全、删除与光标移动，以及可自行控制的格式规则。",
+  "author": "Personal Writing Workbench",
+  "isDesktopOnly": true
+}

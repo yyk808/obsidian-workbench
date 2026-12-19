@@ -1,0 +1,9 @@
+{
+  "id": "notes-style",
+  "name": "写作工坊 · 外观设置",
+  "version": "1.1.0",
+  "minAppVersion": "0.11.5",
+  "description": "集中调整主题的颜色、文字和界面布局。",
+  "author": "Personal Writing Workbench",
+  "isDesktopOnly": true
+}

@@ -1,0 +1,89 @@
+{
+  "sources": [
+    {
+      "upstream": "mgmeyers/obsidian-contextual-typography",
+      "tag": "2.2.5",
+      "path": "src/main.ts",
+      "local": "vendor/contextual-typography/src/main.ts",
+      "url": "https://raw.githubusercontent.com/mgmeyers/obsidian-contextual-typography/2.2.5/src/main.ts",
+      "sha256": "8a9cc394996b99c09de14b8d7fcbb407669db7abc9fe4ac026d8ec37ac9d11fc"
+    },
+    {
+      "upstream": "mgmeyers/obsidian-contextual-typography",
+      "tag": "2.2.5",
+      "path": "LICENSE.md",
+      "local": "vendor/contextual-typography/LICENSE.md",
+      "url": "https://raw.githubusercontent.com/mgmeyers/obsidian-contextual-typography/2.2.5/LICENSE.md",
+      "sha256": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b"
+    },
+    {
+      "upstream": "l1xnan/obsidian-better-export-pdf",
+      "tag": "2.0.3",
+      "path": "src/render.ts",
+      "local": "vendor/better-export-pdf/src/render.ts",
+      "url": "https://raw.githubusercontent.com/l1xnan/obsidian-better-export-pdf/2.0.3/src/render.ts",
+      "sha256": "25dd20f002ab79baab755ec45d601ee896b2039a4c100aaf459fc7aac27cd8b8"
+    },
+    {
+      "upstream": "l1xnan/obsidian-better-export-pdf",
+      "tag": "2.0.3",
+      "path": "src/pdf.ts",
+      "local": "vendor/better-export-pdf/src/pdf.ts",
+      "url": "https://raw.githubusercontent.com/l1xnan/obsidian-better-export-pdf/2.0.3/src/pdf.ts",
+      "sha256": "80f1ee1c084a59ee410f4aa4aa24e8d43cfe0b15b6df3c22637c914b75157c2f"
+    },
+    {
+      "upstream": "l1xnan/obsidian-better-export-pdf",
+      "tag": "2.0.3",
+      "path": "LICENSE",
+      "local": "vendor/better-export-pdf/LICENSE",
+      "url": "https://raw.githubusercontent.com/l1xnan/obsidian-better-export-pdf/2.0.3/LICENSE",
+      "sha256": "dcd4d15538f02fd041c8e7d51b981faea07041cf937d743f36f355eb3614ea16"
+    },
+    {
+      "upstream": "moranrs/table-master",
+      "tag": "0.2.1",
+      "commit": "73f0b08592d6e1308df8c1e821d01f6e53d259cf",
+      "path": "src/table/model.ts",
+      "local": "vendor/table-master/src/table/model.ts",
+      "url": "https://raw.githubusercontent.com/moranrs/table-master/0.2.1/src/table/model.ts",
+      "sha256": "93e7525551727ada8ff44b25c569f8ff57b0f0118382f46d067bbda239404e5e"
+    },
+    {
+      "upstream": "moranrs/table-master",
+      "tag": "0.2.1",
+      "commit": "73f0b08592d6e1308df8c1e821d01f6e53d259cf",
+      "path": "src/table/parser.ts",
+      "local": "vendor/table-master/src/table/parser.ts",
+      "url": "https://raw.githubusercontent.com/moranrs/table-master/0.2.1/src/table/parser.ts",
+      "sha256": "7a555dba78f2cd49274d2c479097240bbebd37f8a3681b71ba5648c303a64100"
+    },
+    {
+      "upstream": "moranrs/table-master",
+      "tag": "0.2.1",
+      "commit": "73f0b08592d6e1308df8c1e821d01f6e53d259cf",
+      "path": "src/table/ops.ts",
+      "local": "vendor/table-master/src/table/ops.ts",
+      "url": "https://raw.githubusercontent.com/moranrs/table-master/0.2.1/src/table/ops.ts",
+      "sha256": "95130d28545d8c1c73f9460c50657a4ad174526233a1fd4ed74343f5477722fd"
+    },
+    {
+      "upstream": "moranrs/table-master",
+      "tag": "0.2.1",
+      "commit": "73f0b08592d6e1308df8c1e821d01f6e53d259cf",
+      "path": "src/table/serializer.ts",
+      "local": "vendor/table-master/src/table/serializer.ts",
+      "url": "https://raw.githubusercontent.com/moranrs/table-master/0.2.1/src/table/serializer.ts",
+      "sha256": "5ee252f2a86aaec741079dcb7eb200c0f0fa6102e7401a56ef7460198c6f8246"
+    },
+    {
+      "upstream": "moranrs/table-master",
+      "tag": "0.2.1",
+      "commit": "73f0b08592d6e1308df8c1e821d01f6e53d259cf",
+      "path": "LICENSE",
+      "local": "vendor/table-master/LICENSE",
+      "url": "https://raw.githubusercontent.com/moranrs/table-master/0.2.1/LICENSE",
+      "sha256": "23e7c97bc2488c30817f45dc0dd7c4796965127482226339d48328c53fdfc904"
+    }
+  ]
+}

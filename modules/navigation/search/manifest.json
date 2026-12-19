@@ -1,0 +1,9 @@
+{
+  "id": "notes-search",
+  "name": "写作工坊 · 检索",
+  "version": "1.2.0",
+  "minAppVersion": "1.13.3",
+  "description": "仓库全文检索、结果预览与索引管理。",
+  "author": "Personal Writing Workbench",
+  "isDesktopOnly": true
+}

@@ -1,0 +1,70 @@
+/* Shared component geometry. Color and fonts come from the document theme. */
+body.notes-workbench .nw-widget {
+  box-sizing: border-box; width: 100%; margin: 1.5em 0 1.8em;
+  padding: 1.2em 1.35em; color: var(--text-normal);
+  border: 0; border-radius: 0;
+  background: transparent;
+  font: 400 .89em/1.55 var(--font-interface);
+  break-inside: avoid;
+}
+body.notes-workbench .nw-widget, body.notes-workbench .nw-widget * { -webkit-user-select: none; user-select: none; }
+body.notes-workbench .nw-widget * { box-sizing: border-box; }
+body.notes-workbench .nw-widget :is(input, textarea, [contenteditable="true"], [contenteditable=""]) { -webkit-user-select: text; user-select: text; }
+body.notes-workbench .nw-widget :is(p, h3, h4) { margin: 0; font-family: inherit; line-height: inherit; }
+body.notes-workbench .nw-widget :is(button, input) { font: inherit; }
+body.notes-workbench .nw-widget .nw-widget-header { display: flex; align-items: start; justify-content: space-between; gap: 1em; margin-bottom: .75em; }
+body.notes-workbench .nw-widget .nw-widget-eyebrow { color: var(--text-muted); font-size: .77em; letter-spacing: .08em; text-transform: uppercase; }
+body.notes-workbench .nw-widget .nw-widget-title { font-size: 1.12em; font-weight: 650; }
+body.notes-workbench .nw-widget .nw-widget-note { color: var(--text-muted); font-size: .9em; }
+body.notes-workbench .nw-widget .nw-widget-row { display: flex; flex-wrap: wrap; align-items: center; gap: .65em; }
+body.notes-workbench .nw-widget .nw-widget-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: .8em; }
+body.notes-workbench .nw-widget .nw-widget-stat { padding: .8em 0; border-top: 1px solid var(--background-modifier-border); }
+body.notes-workbench .nw-widget .nw-widget-stat-label { display: block; color: var(--text-muted); font-size: .82em; }
+body.notes-workbench .nw-widget .nw-widget-value { display: block; font-size: 1.6em; font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1.3; }
+body.notes-workbench .nw-widget .nw-widget-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6em; margin: .8em 0; }
+body.notes-workbench .nw-widget .nw-widget-button { padding: .34em .75em; border: 1px solid var(--background-modifier-border); border-radius: 4px; background: transparent; color: var(--text-normal); box-shadow: none; cursor: pointer; }
+body.notes-workbench .nw-widget .nw-widget-button:hover, body.notes-workbench .nw-widget .nw-widget-button.is-active { color: var(--interactive-accent); border-color: var(--interactive-accent); background: var(--background-secondary); }
+body.notes-workbench .nw-widget .nw-widget-button:focus-visible, body.notes-workbench .nw-widget input:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+body.notes-workbench .nw-widget .nw-widget-range { width: min(100%, 340px); accent-color: var(--interactive-accent); cursor: pointer; }
+body.notes-workbench .nw-widget .nw-widget-track { width: 100%; height: .5em; border-radius: 99px; background: var(--background-secondary); overflow: hidden; }
+body.notes-workbench .nw-widget .nw-widget-fill { display: block; height: 100%; background: var(--interactive-accent); }
+body.notes-workbench .nw-widget [data-nw-panel] { padding-top: .6em; }
+body.notes-workbench .nw-widget [data-nw-panel][hidden] { display: none; }
+/* Open-ended visual blocks share the document's semantic colors and typography. */
+body.notes-workbench .nw-viz {
+  --nw-viz-foreground: var(--text-normal);
+  --nw-viz-muted: var(--text-muted);
+  --nw-viz-grid: var(--background-modifier-border);
+  --nw-viz-track: var(--background-secondary);
+  --nw-viz-accent: var(--interactive-accent);
+}
+body.notes-workbench .nw-viz .nw-viz-plot { max-width: 100%; min-width: 0; }
+body.notes-workbench .nw-viz .nw-viz-plot svg { display: block; width: 100%; height: auto; max-width: 100%; font: inherit; }
+body.notes-workbench .nw-viz .nw-viz-plot canvas { display: block; max-width: 100%; }
+body.notes-workbench .nw-viz .nw-viz-plot :is(svg, canvas) { color: var(--nw-viz-accent); }
+body.notes-workbench .nw-viz .nw-viz-axis, body.notes-workbench .nw-viz .nw-viz-gridline { fill: none; stroke: var(--nw-viz-grid); stroke-width: 1; }
+body.notes-workbench .nw-viz .nw-viz-axis-label { color: var(--nw-viz-muted); fill: var(--nw-viz-muted); font-size: .85em; }
+body.notes-workbench .nw-viz .nw-viz-label { color: var(--nw-viz-foreground); fill: var(--nw-viz-foreground); }
+body.notes-workbench .nw-viz .nw-viz-mark { fill: currentColor; }
+body.notes-workbench .nw-viz .nw-viz-line { fill: none; stroke: currentColor; stroke-width: 2; }
+body.notes-workbench .nw-viz [data-nw-series="1"] { color: var(--nw-viz-accent); }
+body.notes-workbench .nw-viz [data-nw-series="2"] { color: var(--nw-viz-foreground); }
+body.notes-workbench .nw-viz [data-nw-series="3"] { color: var(--nw-viz-muted); }
+body.notes-workbench .nw-viz .nw-viz-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .4em 1em; margin-top: .75em; color: var(--nw-viz-muted); font-size: .85em; }
+body.notes-workbench .nw-viz .nw-viz-legend-item { display: inline-flex; align-items: center; gap: .45em; }
+body.notes-workbench .nw-viz .nw-viz-swatch { display: inline-block; width: .7em; height: .7em; border-radius: 2px; background: currentColor; }
+body.notes-workbench .nw-viz .nw-viz-caption { margin-top: .7em; color: var(--nw-viz-muted); font-size: .85em; }
+@media (max-width: 520px) { body.notes-workbench .nw-widget { padding: 1em; } }
+/* Native pages receive the same theme at runtime; their layout is authored HTML. */
+body.notes-workbench .nw-widget.nw-page { padding: 0; border: 0; border-radius: 0; background: transparent; }
+body.notes-workbench .nw-page-frame { display: block; width: 100%; height: 240px; border: 0; }
+body.notes-workbench .nw-page-status { color: var(--text-error, var(--text-normal)); padding: .6em 0; }
+body.notes-workbench .nw-page-status[hidden] { display: none; }
+@media print {
+  /* Obsidian hides all iframes when printing; native pages have completed rendering. */
+  body.notes-workbench .nw-page-frame { display: block !important; }
+  body.notes-workbench .nw-widget { break-inside: avoid; outline: none !important; }
+  body.notes-workbench .nw-widget :is([data-nw-tab], [data-nw-reset], input[type="range"]) { display: none !important; }
+  body.notes-workbench .nw-widget [data-nw-panel][hidden] { display: block !important; }
+  body.notes-workbench .nw-widget [data-nw-panel] + [data-nw-panel] { border-top: 1px solid var(--background-modifier-border); margin-top: .6em; }
+}

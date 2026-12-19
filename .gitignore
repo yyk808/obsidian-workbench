@@ -1,0 +1,36 @@
+node_modules/
+.cache/
+upstream/
+/backups/
+dist/
+test-results/
+__pycache__/
+*.pyc
+
+# Independent private publishing repository
+notes-blog/
+
+# Upstream screenshots and demos are not plugin inputs.
+/modules/appearance/banners/images/
+/modules/appearance/styles/screenshots/
+/modules/assistant/claude/assets/Preview*.png
+/modules/navigation/search/Doc Omnisearch/media/
+/modules/navigation/search/images/
+/modules/storage/sync/assets/
+/modules/storage/sync/docs/**/*.png
+/modules/storage/sync/docs/**/*.jpg
+/modules/storage/sync/docs/**/*.gif
+/modules/writing/input/assets/
+/modules/writing/toolbar/editing-toolbar-demo.gif
+/modules/assistant/claude/assets/sponsors/
+
+.DS_Store
+/history/
+.env
+.env.local
+*.pem
+*.key
+# Optional local page components, restored by the private vault.
+/src/pages/assets/base.css
+/src/pages/assets/calendar.js.txt
+/src/pages/assets/controls.html

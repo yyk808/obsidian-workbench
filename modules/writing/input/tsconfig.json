@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    "module": "ESNext",
+    "target": "ES2020",
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "moduleResolution": "Bundler",
+    "noEmit": true,
+    "allowJs": true,
+    "isolatedModules": true,
+    "noImplicitAny": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "types": [
+      "node",
+      "obsidian-typings"
+    ],
+    "paths": {
+      "src/*": [
+        "./src/*"
+      ],
+      "obsidian": [
+        "../../../node_modules/obsidian/obsidian.d.ts"
+      ]
+    }
+  },
+  "include": [
+    "**/*.ts",
+    "src/**/*.tsx"
+  ]
+}

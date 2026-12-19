@@ -1,0 +1,52 @@
+/* Portable Markdown styles shared by all published articles. */
+body.nw-site-article.notes-workbench.nw-export {
+  /* One bridge from the site palette to Obsidian's document color roles. */
+  --background-primary: var(--paper);
+  --background-secondary: color-mix(in srgb, var(--paper) 91%, var(--ink) 9%);
+  --background-modifier-border: var(--rule);
+  --text-normal: var(--ink);
+  --text-muted: var(--ink-soft);
+  --interactive-accent: var(--accent);
+  --font-interface: var(--sans);
+  padding: 0;
+  background-color: var(--background-primary) !important;
+  color: var(--text-normal);
+}
+body.nw-site-article .nw-document :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--text-normal);
+  font-family: var(--nw-serif);
+  font-weight: 500;
+  line-height: 1.35;
+  scroll-margin-top: 1.5em;
+}
+body.nw-site-article .nw-document h1 { margin: .1em 0 1em; font-size: var(--h1-size); }
+body.nw-site-article .nw-document h2 { margin: 2em 0 .8em; font-size: var(--h2-size); }
+body.nw-site-article .nw-document h3 { margin: 1.8em 0 .7em; font-size: var(--h3-size); }
+body.nw-site-article .nw-document :is(h4, h5, h6) { margin: 1.6em 0 .6em; font-size: var(--h4-size); }
+body.nw-site-article .nw-document :is(p, ul, ol, blockquote, pre, table, .callout) { margin-block: 0 1.15em; }
+body.nw-site-article .nw-document :is(ul, ol) { padding-inline-start: 1.55em; }
+body.nw-site-article .nw-document li { padding-inline-start: .12em; }
+body.nw-site-article .nw-document li + li { margin-top: .3em; }
+body.nw-site-article .nw-document li > :last-child { margin-bottom: 0; }
+body.nw-site-article .nw-document a { color: var(--interactive-accent); text-decoration: underline; text-underline-offset: .18em; }
+body.nw-site-article .nw-document a:hover { text-decoration-thickness: 2px; }
+body.nw-site-article .nw-document :is(b, strong) { font-weight: 650; }
+body.nw-site-article .nw-document mark { padding: 0 .12em; background: #f3e7ae; color: inherit; }
+body.nw-site-article .nw-document hr { margin: 2.5em 0; border: 0; border-top: 1px solid var(--background-modifier-border); }
+body.nw-site-article .nw-document blockquote { padding: .1em 0 .1em 1.1em; border-left: 2px solid var(--interactive-accent); color: var(--text-muted); }
+body.nw-site-article .nw-document blockquote > :last-child { margin-bottom: 0; }
+body.nw-site-article .nw-document :not(pre) > code { padding: .08em .28em; border-radius: 3px; background: var(--background-secondary); font-size: .86em; }
+body.nw-site-article .nw-document pre { max-width: 100%; padding: 1em 1.15em; overflow-x: auto; border-radius: 5px; background: var(--background-secondary); font-size: .82em; line-height: 1.65; white-space: pre; overflow-wrap: normal; }
+body.nw-site-article .nw-document pre code { padding: 0; background: transparent; }
+body.nw-site-article .nw-document .table-wrapper { max-width: 100%; overflow-x: auto; }
+body.nw-site-article .nw-document table { min-width: 100%; }
+body.nw-site-article .nw-document table th { background: var(--background-secondary); }
+body.nw-site-article .nw-document .callout { padding: .8em 1em; border-left: 3px solid var(--interactive-accent); background: var(--background-secondary); }
+body.nw-site-article .nw-document .callout-title { display: flex; align-items: center; gap: .4em; font-family: var(--font-interface); font-size: .9em; font-weight: 600; }
+body.nw-site-article .nw-document .callout-icon { display: inline-flex; width: 1.2em; height: 1.2em; }
+body.nw-site-article .nw-document .callout-content > :first-child { margin-top: .5em; }
+body.nw-site-article .nw-document .callout-content > :last-child { margin-bottom: 0; }
+body.nw-site-article .nw-document .task-list-item-checkbox { margin-inline-end: .45em; accent-color: var(--interactive-accent); }
+body.nw-site-article .nw-document .footnotes { margin-top: 3em; padding-top: 1em; border-top: 1px solid var(--background-modifier-border); font-size: .85em; }
+body.nw-site-article .nw-document .footnotes ol { padding-inline-start: 1.4em; }
+body.nw-site-article .nw-document .image-embed img { display: block; height: auto; max-width: 100%; }

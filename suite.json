@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "version": "1.2.0",
+  "modules": [
+    {
+      "id": "notes-input",
+      "legacyId": "easy-typing-obsidian",
+      "directory": "modules/writing/input",
+      "name": "写作工坊 · 输入",
+      "entry": "src/main.ts",
+      "license": "MIT"
+    },
+    {
+      "id": "notes-toolbar",
+      "legacyId": "editing-toolbar",
+      "directory": "modules/writing/toolbar",
+      "name": "写作工坊 · 编辑工具栏",
+      "entry": "src/plugin/main.ts",
+      "license": "MPL-2.0"
+    },
+    {
+      "id": "notes-images",
+      "legacyId": "image-converter",
+      "directory": "modules/media/images",
+      "name": "写作工坊 · 图片",
+      "entry": "src/main.ts",
+      "license": "MIT"
+    },
+    {
+      "id": "notes-search",
+      "legacyId": "omnisearch",
+      "directory": "modules/navigation/search",
+      "name": "写作工坊 · 检索",
+      "entry": "src/main.ts",
+      "license": "GPL-3"
+    },
+    {
+      "id": "notes-banners",
+      "legacyId": "obsidian-banners",
+      "directory": "modules/appearance/banners",
+      "name": "写作工坊 · 横幅",
+      "entry": "src/main.ts",
+      "license": "MIT"
+    },
+    {
+      "id": "notes-style",
+      "legacyId": "obsidian-style-settings",
+      "directory": "modules/appearance/styles",
+      "name": "写作工坊 · 外观设置",
+      "entry": "src/main.ts",
+      "license": "SEE LICENSE IN LICENSE.md"
+    },
+    {
+      "id": "notes-assistant",
+      "legacyId": "realclaudian",
+      "directory": "modules/assistant/claude",
+      "name": "写作工坊 · AI 助手",
+      "entry": "src/main.ts",
+      "license": "MIT"
+    },
+    {
+      "id": "notes-sync",
+      "legacyId": "remotely-save",
+      "directory": "modules/storage/sync",
+      "name": "写作工坊 · 同步",
+      "entry": "src/main.ts",
+      "license": "SEE LICENSE IN LICENSE"
+    },
+    {
+      "id": "notes-actions",
+      "legacyId": "notes-actions",
+      "directory": "modules/workflow/actions",
+      "name": "写作工坊 · 仓库动作",
+      "entry": "src/main.ts",
+      "license": "GPL-3.0-only"
+    }
+  ]
+}

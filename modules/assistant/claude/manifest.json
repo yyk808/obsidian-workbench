@@ -1,0 +1,9 @@
+{
+  "id": "notes-assistant",
+  "name": "写作工坊 · AI 助手",
+  "version": "1.1.1",
+  "minAppVersion": "1.13.0",
+  "description": "在仓库中使用 Claude、Codex 等 AI 服务，保留各服务的本机配置和会话。",
+  "author": "Personal Writing Workbench",
+  "isDesktopOnly": true
+}

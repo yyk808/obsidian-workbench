@@ -1,0 +1,14 @@
+# Intellij
+*.iml
+.idea
+# npm
+node_modules
+
+# build
+main.js
+data.json
+.DS_Store
+*.js.map
+.env
+
+.hotreload
