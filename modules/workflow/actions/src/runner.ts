@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { actionArgs, type ActionStep } from './config';
 
 export interface PublicationBridge {
+  previewSources?(): Promise<{ output: Map<string, string>; pending: number; remoteImages: number }>;
   exportSources?(progress: (text: string) => void): Promise<string>;
   generateLocal?(progress: (text: string) => void): Promise<string>;
   preparePublication(progress: (text: string) => void): Promise<string>;
@@ -11,28 +12,36 @@ export interface PublicationBridge {
   cancelPublication(ticket: string): void;
 }
 
+export function stepName(step: ActionStep): string {
+  if (step.kind === 'obsidian') return step.commandId;
+  if (step.kind === 'process') {
+    if (step.label) return step.label;
+    if (step.program === 'git' && step.args[0] === 'status') return '工作区变更';
+    if (step.program === 'hugo') return 'Hugo 构建';
+    return step.program;
+  }
+  return {
+    source: '整理原稿和图片', local: '增量生成文章', prepare: '准备文章和图床', complete: '登记线上图片'
+  }[step.phase];
+}
+
+export type StepUpdate =
+  | { index: number; type: 'start' }
+  | { index: number; type: 'progress'; text: string }
+  | { index: number; type: 'done'; output: string };
+
 /** Await the actual plugin promise; command-palette dispatch cannot be used as a deployment gate. */
 export async function runSteps(steps: ActionStep[], input: string, cwd: string, bridge: PublicationBridge | undefined,
-  progress: (text: string) => void, run = runCommand): Promise<string[]> {
-  const results: string[] = [];
+  report: (update: StepUpdate) => void, run = runCommand): Promise<void> {
   let ticket: string | undefined;
-  let active = '';
-  let timer: ReturnType<typeof setInterval> | undefined;
   try {
     for (const [index, step] of steps.entries()) {
       if (step.kind === 'obsidian') throw new Error('Obsidian 命令不能与其他步骤串联。');
-      const name = step.kind === 'process' ? step.label || step.program : {
-        source: '整理原稿和图片', local: '增量生成文章', prepare: '准备文章和图床', complete: '登记线上图片'
-      }[step.phase];
-      const started = Date.now();
-      const elapsed = () => ((Date.now() - started) / 1000).toFixed(1) + ' 秒';
-      active = `${index + 1}/${steps.length} · ${name}`;
-      progress(active);
+      report({ index, type: 'start' });
+      const progress = (text: string) => report({ index, type: 'progress', text });
       let output: string;
       if (step.kind === 'process') {
-        timer = setInterval(() => progress(`${active} · ${elapsed()}`), 1000);
         output = await run(step.program, actionArgs(step.args, input), cwd);
-        clearInterval(timer);
       } else {
         if (!bridge) throw new Error('请启用并更新“文稿与发布”插件。');
         if (step.phase === 'local' || step.phase === 'source') {
@@ -49,11 +58,11 @@ export async function runSteps(steps: ActionStep[], input: string, cwd: string, 
           output = '已记录本次上线的图片链接。';
         }
       }
-      results.push(`${active} · ${elapsed()}${output ? '\n' + output : ''}`);
+      report({ index, type: 'done', output });
     }
-    return results;
-  } catch (error) { throw new Error(`${results.join('\n\n')}${results.length ? '\n\n' : ''}${active} · ${String(error)}`); }
-  finally { clearInterval(timer); if (ticket) bridge?.cancelPublication(ticket); }
+  } finally {
+    if (ticket) bridge?.cancelPublication(ticket);
+  }
 }
 
 export async function repositoryDirectory(root: string, relative: string): Promise<string> {
@@ -74,7 +83,7 @@ export function runCommand(program: string, args: string[], cwd: string): Promis
       maxBuffer: 1024 * 1024,
       env: { ...process.env, PATH: searchPath, GIT_TERMINAL_PROMPT: '0' },
     }, (error, stdout, stderr) => {
-      const output = [stdout, stderr].filter(Boolean).join('\n').trim();
+      const output = [stdout, stderr].filter(Boolean).join('\n').trimEnd();
       if (error) reject(new Error(`${program} 退出失败：${error.message}${output ? `\n${output}` : ''}`));
       else resolve(output);
     });

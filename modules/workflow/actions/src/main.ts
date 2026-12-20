@@ -1,85 +1,183 @@
-import { App, FileSystemAdapter, Modal, Notice, Plugin, PluginSettingTab, Setting } from 'obsidian';
+import { setIcon, parseYaml, App, FileSystemAdapter, Modal, Notice, Plugin, PluginSettingTab, Setting } from 'obsidian';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { previewPublication, type Preview } from './preview';
 import { parseActions, type RepositoryAction } from './config';
-import { repositoryDirectory, runSteps, type PublicationBridge } from './runner';
+import { repositoryDirectory, runSteps, stepName, type PublicationBridge } from './runner';
+import { showProgress } from './progress';
 
 const ACTIONS_FILE = '.workbench/actions.json';
 
-class DecisionModal extends Modal {
-  private resolveDecision!: (value: string | null) => void;
-  private settled = false;
-  private inputValue: string;
-
-  constructor(app: App, private heading: string, private details: string, private input?: RepositoryAction['input']) {
-    super(app);
-    this.inputValue = input?.initial ?? '';
+function renderPreview(panel: HTMLElement, result: Preview): void {
+  panel.empty();
+  panel.createDiv({ cls: 'nw-change-base', text: '对比本机记录的 origin/main · ' + result.revision.slice(0, 8) });
+  const { articles, code, hints } = result;
+  panel.createEl('strong', { text: articles.length ? `稿件变化 · ${articles.length} 篇` : '稿件无变化' });
+  for (const { action, title, area, details } of articles) {
+    const row = panel.createDiv({ cls: 'nw-change-row' });
+    const badge = row.createSpan({ text: action });
+    badge.dataset.action = action;
+    const info = row.createDiv();
+    info.createDiv({ text: title });
+    info.createEl('small', { text: [area, details].filter(Boolean).join(' · ') });
   }
-
-  decide(): Promise<string | null> {
-    return new Promise(resolve => { this.resolveDecision = resolve; this.open(); });
-  }
-
-  private finish(value: string | null): void {
-    if (this.settled) return;
-    this.settled = true;
-    this.resolveDecision(value);
-    this.close();
-  }
-
-  onOpen(): void {
-    this.contentEl.createEl('h2', { text: this.heading });
-    const details = this.contentEl.createEl('pre', { text: this.details });
-    details.style.whiteSpace = 'pre-wrap';
-    details.style.maxHeight = '250px';
-    details.style.overflow = 'auto';
-    if (this.input) {
-      new Setting(this.contentEl).setName(this.input.label)
-        .addText(text => text.setValue(this.inputValue).onChange(value => { this.inputValue = value; }));
+  if (code.length) {
+    const files = panel.createEl('details');
+    files.createEl('summary', { text: `同时推送博客代码 · ${code.length} 个文件` });
+    for (const change of code) {
+      const action = change.status === 'D' ? '撤下' : change.status === 'A' ? '新增' : '修改';
+      const row = files.createDiv({ cls: 'nw-change-row' });
+      row.createSpan({ text: action }).dataset.action = action;
+      row.createEl('code', { text: change.file.replace(/^\.blog\//, '') });
     }
-    new Setting(this.contentEl)
-      .addButton(button => button.setButtonText('取消').onClick(() => this.finish(null)))
-      .addButton(button => button.setButtonText('确认执行').setCta().onClick(() => {
-        if (this.input && !this.inputValue.trim()) { new Notice(`请填写${this.input.label}。`); return; }
-        this.finish(this.inputValue.trim());
-      }));
   }
-
-  onClose(): void {
-    this.contentEl.empty();
-    if (!this.settled) { this.settled = true; this.resolveDecision(null); }
-  }
-}
-
-class ResultModal extends Modal {
-  constructor(app: App, private heading: string, private result: string) { super(app); }
-
-  onOpen(): void {
-    this.contentEl.createEl('h2', { text: this.heading });
-    const output = this.contentEl.createEl('pre', { text: this.result || '没有输出。' });
-    output.style.whiteSpace = 'pre-wrap';
-    output.style.maxHeight = '60vh';
-    output.style.overflow = 'auto';
-    new Setting(this.contentEl).addButton(button => button.setButtonText('关闭').onClick(() => this.close()));
-  }
-
-  onClose(): void { this.contentEl.empty(); }
+  for (const text of hints) panel.createDiv({ cls: 'nw-change-hint', text });
 }
 
 class ActionsModal extends Modal {
-  constructor(app: App, private plugin: RepositoryActions) { super(app); }
+  running = false;
+
+  constructor(app: App, private plugin: RepositoryActions, private initial?: RepositoryAction) {
+    super(app);
+    this.modalEl.addClass('nw-actions-modal');
+  }
 
   onOpen(): void {
-    this.contentEl.createEl('h2', { text: '仓库动作' });
-    this.contentEl.createEl('p', { text: '动作由配置文件定义，也可从命令面板或编辑工具栏调用。' });
+    // A dismissed run can be reopened without starting it a second time.
+    if (this.contentEl.childElementCount) return;
+    if (this.initial) this.select(this.initial);
+    else this.list();
+  }
+
+  onClose(): void {
+    if (this.running) return;
+    this.contentEl.empty();
+    this.plugin.release(this);
+  }
+
+  private reset(title: string): void {
+    this.setTitle(title);
+    this.contentEl.empty();
+    this.contentEl.scrollTop = 0;
+  }
+
+  private list(): void {
+    this.reset('仓库动作');
     for (const action of this.plugin.actions) {
-      new Setting(this.contentEl).setName(action.name).setDesc(action.description)
-        .addButton(button => button.setButtonText('运行').onClick(() => { this.close(); void this.plugin.runAction(action.id); }));
+      const item = this.contentEl.createEl('button', { cls: 'nw-action-option', type: 'button' });
+      const copy = item.createSpan();
+      copy.createEl('strong', { text: action.name });
+      if (action.description) copy.createEl('small', { text: action.description });
+      setIcon(item.createSpan({ cls: 'nw-action-icon' }), action.confirm ? 'chevron-right' : 'play');
+      item.onclick = () => this.select(action);
     }
     if (!this.plugin.actions.length) this.contentEl.createEl('p', { text: '没有可用动作，请检查 .workbench/actions.json。' });
   }
 
-  onClose(): void { this.contentEl.empty(); }
+  private footer(): HTMLElement {
+    return this.contentEl.createDiv({ cls: 'nw-action-footer' });
+  }
+
+  private back(footer: HTMLElement): void {
+    footer.createEl('button', { text: '返回动作列表' }).onclick = () => this.list();
+  }
+
+  private select(action: RepositoryAction): void {
+    if (this.running) return;
+    this.reset(action.name);
+    const bridge = (this.app as App & { plugins?: { plugins?: Record<string, { suiteApi?: PublicationBridge }> } })
+      .plugins?.plugins?.['notes-workbench']?.suiteApi;
+    if (!action.confirm) {
+      void this.execute(action, '', bridge);
+      return;
+    }
+
+    const first = action.steps[0];
+    const preview = bridge && first.kind === 'publication' && (first.phase === 'source' || first.phase === 'prepare')
+      ? () => previewPublication(this.plugin.vaultRoot(), first.phase === 'source', bridge, parseYaml) : undefined;
+    const panel = preview ? this.contentEl.createDiv({ cls: 'nw-changes', text: '正在与上次推送的稿件比较…' }) : null;
+    const steps = this.contentEl.createEl('details', { cls: 'nw-action-steps' });
+    steps.open = !preview;
+    steps.createEl('summary', { text: '执行步骤 · ' + action.steps.length });
+    steps.createDiv({ text: '目录 · ' + action.cwd });
+    const plan = steps.createEl('ol');
+    for (const step of action.steps) {
+      const row = plan.createEl('li');
+      if (step.kind === 'process') {
+        if (step.label) row.createSpan({ text: step.label + ' · ' });
+        row.createEl('code', { text: [step.program, ...step.args].join(' ') });
+      } else {
+        row.setText(step.kind === 'obsidian' ? 'Obsidian 命令 · ' + step.commandId : {
+          source: '上传新图片并导出授权原稿（含彩蛋）', local: '生成本地文章（不上传）',
+          prepare: '准备图片并生成待发布文章（上传、验证）', complete: stepName(step)
+        }[step.phase]);
+      }
+    }
+    let input: HTMLInputElement | undefined;
+    if (action.input) {
+      const label = this.contentEl.createEl('label', { cls: 'nw-action-input', text: action.input.label });
+      input = label.createEl('input', { type: 'text', value: action.input.initial, attr: { required: '' } });
+      input.oninput = () => input?.setCustomValidity('');
+    }
+    const footer = this.footer();
+    this.back(footer);
+    const confirm = footer.createEl('button', { cls: 'mod-cta', text: '确认执行' });
+    confirm.onclick = () => {
+      if (confirm.disabled || this.running) return;
+      if (input && !input.value.trim()) {
+        input.setCustomValidity('请填写' + action.input!.label);
+        input.reportValidity();
+        return;
+      }
+      confirm.disabled = true;
+      void this.execute(action, input?.value.trim() || '', bridge, panel);
+    };
+    if (panel && preview) {
+      confirm.disabled = true;
+      void preview().then(result => {
+        if (this.contentEl.contains(panel)) renderPreview(panel, result);
+      }).catch(error => {
+        if (!this.contentEl.contains(panel)) return;
+        panel.setText('无法预览变更。' + String(error));
+        panel.addClass('nw-change-warning');
+      }).finally(() => { confirm.disabled = false; });
+    }
+  }
+
+  private async execute(action: RepositoryAction, input: string, bridge?: PublicationBridge, preview?: HTMLElement | null): Promise<void> {
+    this.running = true;
+    this.reset(action.name);
+    const view = showProgress(this.contentEl, action.steps);
+    if (preview) {
+      const details = this.contentEl.createEl('details', { cls: 'nw-action-steps' });
+      details.createEl('summary', { text: '执行前的变更预览' });
+      details.append(preview);
+    }
+    const footer = this.footer();
+    const hide = footer.createEl('button', { text: '后台运行', title: '重新打开仓库动作即可查看进度和结果' });
+    hide.onclick = () => this.close();
+    let failure: string | undefined;
+    try {
+      const cwd = await repositoryDirectory(this.plugin.vaultRoot(), action.cwd);
+      const step = action.steps[0];
+      if (step.kind === 'obsidian') {
+        view.report({ type: 'start', index: 0 });
+        const app = this.app as App & { commands?: { executeCommandById(id: string): boolean } };
+        if (!app.commands?.executeCommandById(step.commandId)) throw new Error('找不到或无法运行 Obsidian 命令：' + step.commandId);
+        view.report({ type: 'done', index: 0, output: '完成结果请查看对应插件的提示。' });
+      } else {
+        await runSteps(action.steps, input, cwd, bridge, view.report);
+      }
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.running = false;
+      view.finish(failure);
+      footer.empty();
+      this.back(footer);
+      footer.createEl('button', { text: '关闭', cls: 'mod-cta' }).onclick = () => this.close();
+    }
+  }
 }
 
 class ActionsSettingsTab extends PluginSettingTab {
@@ -98,7 +196,7 @@ class ActionsSettingsTab extends PluginSettingTab {
 
 export default class RepositoryActions extends Plugin {
   actions: RepositoryAction[] = [];
-  private busy = false;
+  private panel?: ActionsModal;
 
   async onload(): Promise<void> {
     try {
@@ -114,52 +212,31 @@ export default class RepositoryActions extends Plugin {
     this.addSettingTab(new ActionsSettingsTab(this.app, this));
   }
 
-  private vaultRoot(): string {
+  vaultRoot(): string {
     const adapter = this.app.vault.adapter;
     if (!(adapter instanceof FileSystemAdapter)) throw new Error('仓库动作仅支持本地桌面仓库。');
     return adapter.getBasePath();
   }
 
-  openActions(): void { new ActionsModal(this.app, this).open(); }
-
-  private details(action: RepositoryAction): string {
-    const steps = action.steps.map((step, index) => step.kind === 'obsidian'
-      ? `${index + 1}. Obsidian 命令：${step.commandId}`
-      : step.kind === 'publication' ? `${index + 1}. ${step.phase === 'source' ? '上传新图片并导出授权原稿（含彩蛋）' : step.phase === 'local' ? '生成本地文章（不上传）' : step.phase === 'prepare' ? '准备图片并生成待发布文章（上传、验证）' : '记录发布成功'}`
-      : `${index + 1}. ${step.label ? step.label + ' · ' : ''}${step.program} ${step.args.join(' ')}`);
-    return `目录：${action.cwd}\n${steps.join('\n')}`;
+  openActions(): void {
+    this.panel ??= new ActionsModal(this.app, this);
+    if (!this.panel.containerEl.isConnected) this.panel.open();
   }
 
-  async runAction(id: string): Promise<void> {
-    if (this.busy) { new Notice('已有仓库动作正在运行。'); return; }
+  release(panel: ActionsModal): void {
+    if (this.panel === panel) this.panel = undefined;
+  }
+
+  runAction(id: string): void {
+    if (this.panel?.running || this.panel?.containerEl.isConnected) return this.openActions();
     const action = this.actions.find(item => item.id === id);
-    if (!action) { new Notice(`找不到动作：${id}`); return; }
-    this.busy = true;
-    let notice: Notice | undefined;
-    try {
-      const cwd = await repositoryDirectory(this.vaultRoot(), action.cwd);
-      let input = '';
-      if (action.confirm) {
-        const decision = await new DecisionModal(this.app, `执行：${action.name}`, this.details(action), action.input).decide();
-        if (decision === null) return;
-        input = decision;
-      }
-      const step = action.steps[0];
-      if (step.kind === 'obsidian') {
-        const app = this.app as App & { commands?: { executeCommandById(id: string): boolean } };
-        if (!app.commands?.executeCommandById(step.commandId)) throw new Error(`找不到或无法运行 Obsidian 命令：${step.commandId}`);
-        new Notice(`已触发：${action.name}。完成结果请查看对应插件的提示。`);
-        return;
-      }
-      notice = new Notice(`正在运行：${action.name}`, 0);
-      const bridge = (this.app as App & { plugins?: { plugins?: Record<string, { suiteApi?: PublicationBridge }> } }).plugins?.plugins?.['notes-workbench']?.suiteApi;
-      const results = await runSteps(action.steps, input, cwd, bridge, text => notice?.setMessage(text));
-      new ResultModal(this.app, `${action.name} · 完成`, results.join('\n\n')).open();
-    } catch (error) {
-      new ResultModal(this.app, `${action.name} · 未完成`, String(error)).open();
-    } finally {
-      notice?.hide();
-      this.busy = false;
-    }
+    if (!action) { new Notice('找不到动作：' + id); return; }
+    this.panel = new ActionsModal(this.app, this, action);
+    this.openActions();
+  }
+
+  onunload(): void {
+    this.panel?.close();
+    this.panel = undefined;
   }
 }
