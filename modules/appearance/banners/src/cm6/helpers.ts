@@ -15,7 +15,7 @@ const combineSettings = (values: readonly ISettingsOptions[], keys: Array<keyof 
 };
 
 // Facet for settings that should update the banner view upon changing
-const bannerDecorKeys: Array<keyof ISettingsOptions> = ['style', 'frontmatterField', 'bannerDragModifier'];
+const bannerDecorKeys: Array<keyof ISettingsOptions> = ['style', 'frontmatterField', 'bannerDragModifier', 'allowMobileDrag'];
 export const bannerDecorFacet = Facet.define<ISettingsOptions, PartialSettings>({
   combine: (settings) => combineSettings(settings, bannerDecorKeys),
   compare: (a, b) => isEqual(a, b)

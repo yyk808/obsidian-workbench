@@ -1,3 +1,4 @@
+import type { BannerLayout } from './MetaManager';
 import { PluginSettingTab, Setting } from 'obsidian';
 
 import BannersPlugin from './main';
@@ -8,6 +9,7 @@ type IconHorizontalOption = 'left' | 'center' | 'right' | 'custom';
 type IconVerticalOption = 'above' | 'center' | 'below' | 'custom';
 
 export interface ISettingsOptions {
+  layouts?: Record<string, BannerLayout>,
   height: number,
   style: StyleOption,
   showInInternalEmbed: boolean,
@@ -211,19 +213,7 @@ export default class SettingsTab extends PluginSettingTab {
     // Customizable banner metadata fields
     new Setting(containerEl)
       .setName("笔记属性字段名")
-      .setDesc(createFragment(frag => {
-        frag.appendText("指定用于存放横幅信息的笔记属性字段。");
-        frag.createEl('br');
-        frag.appendText("例如，默认值 ");
-        frag.createEl('code', { text: DEFAULT_VALUES.frontmatterField });
-        frag.appendText(" 对应字段 ");
-        frag.createEl('code', { text: DEFAULT_VALUES.frontmatterField });
-        frag.appendText(', ');
-        frag.createEl('code', { text: `${DEFAULT_VALUES.frontmatterField}_x` });
-        frag.appendText(', ');
-        frag.createEl('code', { text: `${DEFAULT_VALUES.frontmatterField}_y` });
-        frag.appendText(" 等。");
-      }))
+      .setDesc("只存放图片链接。拖动横幅调整位置，用滑块或右下角手柄缩放。构图、图标和锁定状态保存在横幅插件数据中。")
       .addText(text => text
         .setValue(frontmatterField)
         .setPlaceholder(DEFAULT_VALUES.frontmatterField)

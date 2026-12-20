@@ -1,14 +1,28 @@
-/** Frontmatter fields used by the Obsidian banner module. */
+/** Shared by the live editor, standalone exports and the blog builder. */
 export interface BannerData {
   source: string;
   x: number;
   y: number;
+  zoom?: number;
   icon?: string;
 }
 
 function position(value: unknown): number {
   const number = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value.trim()) : NaN;
   return Number.isFinite(number) ? Math.min(1, Math.max(0, number)) : 0.5;
+}
+
+export function bannerZoom(value: unknown): number {
+  const zoom = Number(value);
+  return Number.isFinite(zoom) ? Math.max(1, Math.min(4, zoom)) : 1;
+}
+
+export function applyBannerCrop(image: HTMLImageElement, crop: { x: number; y: number; zoom?: number }): void {
+  const anchor = `${position(crop.x) * 100}% ${position(crop.y) * 100}%`;
+  // Matching origins keep the same fraction of the total overflow on each side.
+  image.style.objectPosition = anchor;
+  image.style.transformOrigin = anchor;
+  image.style.transform = bannerZoom(crop.zoom) === 1 ? '' : `scale(${bannerZoom(crop.zoom)})`;
 }
 
 export function bannerFromFrontmatter(frontmatter: Record<string, unknown>): BannerData | null {
@@ -18,6 +32,7 @@ export function bannerFromFrontmatter(frontmatter: Record<string, unknown>): Ban
     source: frontmatter.banner.trim(),
     x: position(frontmatter.banner_x),
     y: position(frontmatter.banner_y),
+    ...(bannerZoom(frontmatter.banner_zoom) > 1 ? { zoom: bannerZoom(frontmatter.banner_zoom) } : {}),
     ...(icon ? { icon } : {})
   };
 }
@@ -28,7 +43,7 @@ export function bannerLink(source: string): string {
 }
 
 export function removeLiveBanners(view: HTMLElement): void {
-  view.querySelectorAll('.obsidian-banner, .obsidian-banner-icon, .obsidian-banner-spacer').forEach(el => el.remove());
+  view.querySelectorAll('.obsidian-banner-slot, .obsidian-banner, .obsidian-banner-icon, .obsidian-banner-spacer').forEach(el => el.remove());
   view.classList.remove('obsidian-banner-wrapper', 'has-banner-icon');
 }
 
@@ -40,7 +55,7 @@ export function insertBanner(view: HTMLElement, banner: BannerData, imageUrl: st
   image.src = imageUrl;
   image.alt = '';
   image.decoding = 'async';
-  image.style.objectPosition = `${banner.x * 100}% ${banner.y * 100}%`;
+  applyBannerCrop(image, banner);
   figure.append(image);
   if (banner.icon) {
     const icon = view.ownerDocument.createElement('span');

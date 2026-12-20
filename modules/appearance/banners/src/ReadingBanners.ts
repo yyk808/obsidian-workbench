@@ -1,3 +1,4 @@
+import type { Crop } from './Crop';
 import { MarkdownView } from 'obsidian';
 import BannersPlugin from './main';
 import buildBanner from './Banner';
@@ -6,6 +7,7 @@ import buildIcon from './Icon';
 interface Entry {
   slot: HTMLElement;
   signature: string;
+  sync?: (crop: Crop) => void;
   removeListeners: () => void;
 }
 
@@ -46,11 +48,12 @@ export default class ReadingBanners {
       const footer = sizer.querySelector(':scope > .mod-footer');
       if (!header && !footer) continue;
       const frontmatter = this.plugin.metadataCache.getFileCache(view.file)?.frontmatter ?? {};
-      const data = this.plugin.metaManager.getBannerData(frontmatter);
-      const signature = JSON.stringify([view.file.path, data?.src, data?.x, data?.y, data?.icon, data?.lock,
+      const data = this.plugin.metaManager.getBannerData(frontmatter, view.file.path);
+      const signature = JSON.stringify([view.file.path, data?.src, this.plugin.settings.allowMobileDrag, this.plugin.settings.bannerDragModifier, data?.icon, data?.lock,
         this.plugin.settings.style, this.plugin.settings.iconHorizontalAlignment, this.plugin.settings.iconVerticalAlignment]);
       const old = this.entries.get(view);
       if (old?.signature === signature && old.slot.parentElement === sizer) {
+        old.sync?.(data);
         if (header && Array.from(sizer.children).indexOf(old.slot) > Array.from(sizer.children).indexOf(header)) {
           sizer.insertBefore(old.slot, header);
         }
@@ -61,14 +64,16 @@ export default class ReadingBanners {
 
       const slot = document.createElement('div');
       slot.className = 'obsidian-banner-slot cm5-banner-slot';
+      let sync: (crop: Crop) => void;
       let removeListeners = () => {};
       if (data.src) {
         const banner = document.createElement('div');
         banner.addClass('obsidian-banner', 'cm5-banner', this.plugin.settings.style);
-        const [elements, cleanup] = buildBanner(this.plugin, data, view.file.path, banner, view.containerEl);
+        const [elements, cleanup, updateCrop] = buildBanner(this.plugin, data, view.file.path, banner, view.containerEl);
         banner.append(...elements);
         slot.append(banner);
         removeListeners = cleanup;
+        sync = updateCrop;
       }
       if (data.icon) {
         const icon = document.createElement('div');
@@ -81,7 +86,7 @@ export default class ReadingBanners {
       const firstContent = Array.from(sizer.children)
         .find(child => !child.classList.contains('markdown-preview-pusher'));
       sizer.insertBefore(slot, header ?? firstContent ?? footer);
-      this.entries.set(view, { slot, signature, removeListeners });
+      this.entries.set(view, { slot, signature, removeListeners, sync });
     }
   }
 

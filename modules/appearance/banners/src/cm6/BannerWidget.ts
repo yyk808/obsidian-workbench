@@ -24,11 +24,12 @@ export default class BannerWidget extends WidgetType {
   }
 
   eq(widget: BannerWidget): boolean {
-    const { bannerData: { src, x, y, lock }, filepath, settingsFacet } = widget;
+    const { bannerData: { src, x, y, zoom, lock }, filepath, settingsFacet } = widget;
     return (
       this.bannerData.src === src &&
       this.bannerData.x === x &&
       this.bannerData.y === y &&
+      this.bannerData.zoom === zoom &&
       this.bannerData.lock === lock &&
       this.filepath === filepath &&
       this.settingsFacet === settingsFacet

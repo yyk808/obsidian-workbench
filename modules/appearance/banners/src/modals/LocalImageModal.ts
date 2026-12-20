@@ -5,7 +5,7 @@ import BannersPlugin from '../main';
 import MetaManager from '../MetaManager';
 import { DEFAULT_VALUES } from '../Settings';
 
-const IMAGE_FORMATS = ['apng', 'avif', 'gif', 'jpg', 'jpeg', 'jpe', 'jif', 'jfif', 'png', 'webp'];
+const IMAGE_FORMATS = ['apng', 'avif', 'gif', 'jpg', 'jpeg', 'jpe', 'jif', 'jfif', 'png', 'webp', 'svg'];
 
 export default class LocalImageModal extends FuzzySuggestModal<TFile> {
   plugin: BannersPlugin;
@@ -24,7 +24,7 @@ export default class LocalImageModal extends FuzzySuggestModal<TFile> {
     this.containerEl.addClass('banner-local-image-modal');
     this.targetFile = file;
     this.limit = this.plugin.getSettingValue('localSuggestionsLimit');
-    this.setPlaceholder('Pick an image to use as a banner');
+    this.setPlaceholder('选择横幅图片');
   }
 
   getItems(): TFile[] {
@@ -71,14 +71,14 @@ export default class LocalImageModal extends FuzzySuggestModal<TFile> {
 
   async onChooseItem(image: TFile) {
     const link = this.metadataCache.fileToLinktext(image, this.targetFile.path);
-    await this.metaManager.upsertBannerData(this.targetFile, { src: `"![[${link}]]"` });
+    await this.metaManager.upsertBannerData(this.targetFile, { src: `![[${link}]]` });
   }
 
   private getImagesInFolder(folder: TFolder): TFile[] {
     const files: TFile[] = [];
     folder.children.forEach((abFile) => {
       if (abFile instanceof TFolder) {
-        files.push(...this.getImagesInFolder(folder));
+        files.push(...this.getImagesInFolder(abFile));
       }
       const file = abFile as TFile;
       if (IMAGE_FORMATS.includes(file.extension)) {

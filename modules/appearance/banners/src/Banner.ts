@@ -1,164 +1,151 @@
-import { TFile } from 'obsidian';
-import clamp from 'lodash/clamp';
-import { html } from 'common-tags';
+import { Notice, setIcon, TFile } from 'obsidian';
+import { applyBannerCrop, bannerLink } from '../../../../src/banner';
+import type BannersPlugin from './main';
+import type { IBannerMetadata } from './MetaManager';
+import { pan, zoomAtCenter, type Crop, type Frame } from './Crop';
 
-import BannersPlugin from './main';
-import { IBannerMetadata } from './MetaManager';
+function parseSource(plugin: BannersPlugin, src: string, path: string): string {
+  const link = bannerLink(src);
+  if (/^https?:\/\//i.test(link)) return link;
+  const file = plugin.metadataCache.getFirstLinkpathDest(link, path)
+    ?? plugin.vault.getAbstractFileByPath(link.replace(/^\//, ''));
+  return file instanceof TFile ? plugin.vault.getResourcePath(file) : link;
+}
 
-type MTEvent = MouseEvent | TouchEvent;
-interface IDragData {
-  x: number,
-  y: number,
-  isDragging: boolean,
-  vertical: boolean
-};
+const same = (a: Crop, b: Crop) => a.x === b.x && a.y === b.y && a.zoom === b.zoom;
 
-interface IElementListener<E extends keyof HTMLElementEventMap> {
-  target: HTMLElement,
-  ev: E,
-  func: (listener: HTMLElementEventMap[E]) => any
-};
-type ElListener = IElementListener<keyof HTMLElementEventMap>;
-
-// Get current mouse position of event
-const getMousePos = (e: MTEvent) => {
-  const { clientX, clientY } = (e instanceof MouseEvent) ? e : e.targetTouches[0];
-  return { x: clientX, y: clientY };
-};
-
-// Begin image drag (and if a modifier key is required, only do so when pressed)
-const handleDragStart = (e: MTEvent, dragData: IDragData, isModHeld: boolean) => {
-  if (!isModHeld && e instanceof MouseEvent) { return }
-  const { x, y } = getMousePos(e);
-  const { clientHeight, clientWidth, naturalHeight, naturalWidth } = e.target as HTMLImageElement;
-  dragData.x = x;
-  dragData.y = y;
-  dragData.isDragging = true;
-  dragData.vertical = (naturalHeight / naturalWidth >= clientHeight / clientWidth);
-};
-
-// Dragging image
-// TODO: See if it's possible to rework drag so that it's consistent to the image's dimensions
-const handleDragMove = (e: MTEvent, dragData: IDragData) => {
-  if (!dragData.isDragging) { return }
-
-  // Calculate delta and update current mouse position
-  const img = e.target as HTMLImageElement;
-  const { x, y } = getMousePos(e);
-  const delta = {
-    x: (dragData.x - x) / img.clientWidth * 100,
-    y: (dragData.y - y) / img.clientHeight * 100
-  };
-  dragData.x = x;
-  dragData.y = y;
-
-  const [currentX, currentY] = img.style.objectPosition
-    .split(' ')
-    .map(n => parseFloat(n));
-
-  // Update object position styling depending on banner dimensions
-  if (dragData.vertical) {
-    const newY = clamp(currentY + delta.y, 0, 100);
-    img.style.objectPosition = `${currentX}% ${newY}%`;
-  } else {
-    const newX = clamp(currentX + delta.x, 0, 100);
-    img.style.objectPosition = `${newX}% ${currentY}%`;
-  }
-};
-
-// Finish image drag
-const handleDragEnd = async (img: HTMLImageElement, path: string, dragData: IDragData, plugin: BannersPlugin) => {
-  if (!dragData.isDragging) { return }
-  dragData.isDragging = false;
-
-  // Upsert data to file's frontmatter
-  const [x, y] = img.style.objectPosition
-    .split(' ')
-    .map(n => Math.round(parseFloat(n) * 1000) / 100000);
-  await plugin.metaManager.upsertBannerData(path, dragData.vertical ? { y } : { x });
-};
-
-// Helper to get the URL path to the image file
-const parseSource = (plugin: BannersPlugin, src: string, filepath: string): string => {
-  // Internal embed link format - "![[<link>]]"
-  if (/^\!\[\[.+\]\]$/.test(src)) {
-    const link = src.slice(3, -2)
-    const file = plugin.metadataCache.getFirstLinkpathDest(link, filepath);
-    return file ? plugin.vault.getResourcePath(file) : link;
-  }
-
-  // Absolute paths, relative paths, & URLs
-  const path = src.startsWith('/') ? src.slice(1) : src;
-  const file = plugin.vault.getAbstractFileByPath(path);
-  return (file instanceof TFile) ? plugin.vault.getResourcePath(file) : src;
-};
-
-const buildBanner = (
-  plugin: BannersPlugin,
-  bannerData: IBannerMetadata,
-  filepath: string,
-  wrapper: HTMLElement,
-  contentEl: HTMLElement,
-  isEmbed: boolean = false
-): [HTMLElement[], () => void] => {
-  const { src, x = 0.5, y = 0.5, lock } = bannerData;
-  const dragData: IDragData = { x: null, y: null, isDragging: false, vertical: true };
-  const canDrag = !isEmbed && !lock;
-
-  const messageBox = document.createElement('div');
-  messageBox.className = 'banner-message';
-  messageBox.innerHTML = html`
-    <div class="spinner">
-      <div class="bounce1"></div>
-      <div class="bounce2"></div>
-      <div class="bounce3"></div>
-    </div>
-  `;
-
-  const img = document.createElement('img');
-  const clampedX = clamp(x, 0, 1);
-  const clampedY = clamp(y, 0, 1);
+export default function buildBanner(
+  plugin: BannersPlugin, data: IBannerMetadata, filepath: string, wrapper: HTMLElement,
+  contentEl: HTMLElement, isEmbed = false
+): [HTMLElement[], () => void, (crop: Crop) => void] {
+  const doc = contentEl.ownerDocument;
+  const message = doc.createElement('div');
+  message.className = 'banner-message';
+  message.innerHTML = '<div class="spinner"><div class="bounce1"></div><div class="bounce2"></div><div class="bounce3"></div></div>';
+  const img = doc.createElement('img');
   img.className = 'banner-image full-width';
-  img.style.objectPosition = `${clampedX * 100}% ${clampedY * 100}%`;
+  img.alt = '';
   img.draggable = false;
-  img.onload = () => wrapper.addClass('loaded');
+  img.onload = () => wrapper.classList.add('loaded');
   img.onerror = () => {
-    messageBox.innerHTML = `<p>Error loading banner image! Is the <code>${plugin.getSettingValue('frontmatterField')}</code> field valid?</p>`;
-    wrapper.addClass('error');
+    message.textContent = '横幅图片加载失败，请检查图片链接或重新选择图片。';
+    wrapper.classList.add('error');
+  };
+  img.src = parseSource(plugin, data.src, filepath);
+  applyBannerCrop(img, data);
+  const file = plugin.vault.getAbstractFileByPath(filepath);
+  if (isEmbed || data.lock || !(file instanceof TFile)) {
+    return [[message, img], () => {}, crop => applyBannerCrop(img, crop)];
   }
 
-  // Only allow dragging for banners not within embed views
-  const listeners: ElListener[] = [];
-  if (canDrag) {
-    img.classList.toggle('draggable', plugin.settings.bannerDragModifier === 'none' || plugin.holdingDragModKey);
+  const controller = new AbortController();
+  const { signal } = controller;
+  const tools = doc.createElement('div');
+  tools.className = 'banner-crop-tools';
+  const slider = doc.createElement('input');
+  slider.type = 'range';
+  slider.min = '100';
+  slider.max = '400';
+  slider.step = '1';
+  slider.setAttribute('aria-label', '缩放横幅');
+  const scale = doc.createElement('span');
+  const reset = doc.createElement('button');
+  reset.type = 'button';
+  reset.setAttribute('aria-label', '重置横幅构图');
+  setIcon(reset, 'rotate-ccw');
+  tools.append(slider, scale, reset);
 
-    // Image drag
-    const imgDragStart = (e: MTEvent) => handleDragStart(e, dragData, plugin.holdingDragModKey);
-    const imgDragMove = (e: MTEvent) => handleDragMove(e, dragData);
-    const imgDragEnd = () => handleDragEnd(img, filepath, dragData, plugin);
-    listeners.push(
-      { target: img, ev: 'mousedown', func: imgDragStart },
-      { target: img, ev: 'mousemove', func: imgDragMove },
-      { target: contentEl.parentElement, ev: 'mouseup', func: imgDragEnd }
-    );
-
-    // Only allow dragging in mobile when desired from settings
-    if (plugin.settings.allowMobileDrag) {
-      listeners.push(
-        { target: img, ev: 'touchstart', func: imgDragStart },
-        { target: img, ev: 'touchmove', func: imgDragMove },
-        { target: contentEl.parentElement, ev: 'touchend', func: imgDragEnd }
-      );
+  const grip = doc.createElement('div');
+  grip.className = 'banner-crop-grip';
+  grip.title = '向外拖动放大，向内拖动缩小';
+  setIcon(grip, 'move-diagonal-2');
+  wrapper.classList.add('can-adjust');
+  wrapper.classList.toggle('draggable', plugin.holdingDragModKey);
+  wrapper.classList.toggle('can-touch', plugin.settings.allowMobileDrag);
+  wrapper.title = '拖动调整位置，拖动右下角缩放';
+  let saved: Crop = { x: data.x, y: data.y, zoom: data.zoom };
+  let current = saved;
+  const show = (crop: Crop) => {
+    current = crop;
+    applyBannerCrop(img, crop);
+    slider.value = String(Math.round(crop.zoom * 100));
+    scale.textContent = slider.value + '%';
+    slider.setAttribute('aria-valuetext', scale.textContent);
+  };
+  show(saved);
+  const sync = ({ x, y, zoom }: Crop) => {
+    if (same(saved, { x, y, zoom })) return;
+    saved = { x, y, zoom };
+    show(saved);
+  };
+  const commit = async () => {
+    if (same(saved, current)) return;
+    const previous = saved;
+    saved = current;
+    try {
+      await plugin.metaManager.upsertBannerData(file, current);
+    } catch (error) {
+      saved = previous;
+      show(saved);
+      new Notice('横幅构图保存失败：' + String(error));
     }
+  };
+  const frame = (): Frame => ({
+    width: wrapper.clientWidth, height: wrapper.clientHeight,
+    naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight
+  });
+
+  // Keep native slider keyboard controls and do not hand the gesture to CodeMirror.
+  for (const event of ['pointerdown', 'mousedown', 'click', 'keydown']) {
+    tools.addEventListener(event, e => e.stopPropagation(), { signal });
   }
+  slider.oninput = () => show(zoomAtCenter(saved, frame(), Number(slider.value) / 100));
+  slider.onchange = () => void commit();
+  reset.onclick = () => { show({ x: 0.5, y: 0.5, zoom: 1 }); void commit(); };
 
-  // Prepare listeners
-  listeners.forEach(({ target, ev, func }) => target.addEventListener(ev, func));
-  const removeListeners = () => listeners.forEach(({ target, ev, func }) => target.removeEventListener(ev, func));
-
-  img.src = parseSource(plugin, src, filepath);
-
-  return [[messageBox, img], removeListeners];
-};
-
-export default buildBanner;
+  // The frame owns the gesture. The normal note-image resizer must not wrap
+  // the underlying image or change its cover dimensions during a drag.
+  let drag: { id: number; x: number; y: number; start: Crop; frame: Frame; resize: boolean } | undefined;
+  wrapper.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button !== 0 || !img.naturalWidth || !wrapper.clientWidth || drag) return;
+    if (e.pointerType === 'touch' ? !plugin.settings.allowMobileDrag : !plugin.holdingDragModKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    wrapper.setPointerCapture(e.pointerId);
+    drag = {
+      id: e.pointerId, x: e.clientX, y: e.clientY, start: current,
+      frame: frame(), resize: grip.contains(e.target as Node)
+    };
+    wrapper.classList.add('is-adjusting');
+  }, { signal });
+  const move = (e: PointerEvent) => {
+    if (drag?.id !== e.pointerId) return;
+    if (e.type === 'pointermove' && !(e.buttons & 1)) return cancel();
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    const { start, frame: box } = drag;
+    show(drag.resize
+      ? zoomAtCenter(start, box, start.zoom + (dx + dy) / 180)
+      : pan(start, box, dx, dy));
+  };
+  const cancel = () => {
+    if (!drag) return;
+    drag = undefined;
+    wrapper.classList.remove('is-adjusting');
+    show(saved);
+  };
+  const finish = (e: PointerEvent) => {
+    if (drag?.id !== e.pointerId) return;
+    if (e.type === 'pointercancel') return cancel();
+    move(e);
+    drag = undefined;
+    wrapper.classList.remove('is-adjusting');
+    void commit();
+  };
+  doc.addEventListener('pointermove', move, { capture: true, signal });
+  doc.addEventListener('pointerup', finish, { capture: true, signal });
+  doc.addEventListener('pointercancel', finish, { capture: true, signal });
+  // Chromium can release capture while the button is still down. Continue
+  // tracking on the document until pointerup, cancellation or window blur.
+  doc.defaultView?.addEventListener('blur', cancel, { signal });
+  return [[message, img, tools, grip], () => controller.abort(), sync];
+}

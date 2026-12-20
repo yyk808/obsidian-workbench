@@ -16,7 +16,7 @@ const getPostProcessor: MarkdownPostProcessorFunc = (plugin) => (el, ctx: IMPPCP
 
   const { showInInternalEmbed, showInPreviewEmbed } = plugin.settings;
   const { containerEl, frontmatter, sourcePath } = ctx;
-  const bannerData = plugin.metaManager.getBannerData(frontmatter);
+  const bannerData = plugin.metaManager.getBannerData(frontmatter, sourcePath);
   const file = plugin.metadataCache.getFirstLinkpathDest(sourcePath, '/');
   const fourLevelsDown = containerEl?.parentElement?.parentElement?.parentElement?.parentElement;
   const isInternalEmbed = fourLevelsDown?.hasClass('internal-embed') ?? false;

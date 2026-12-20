@@ -35,16 +35,23 @@
     }
   }
 
-  .banner-image {
+  img.banner-image {
     position: relative;
-    object-fit: cover;
-    max-width: none;
-    height: 100%;
-    width: 100%;
-
-    &.draggable { cursor: grab; }
-    &.draggable:active { cursor: grabbing; }
+    pointer-events: none;
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    object-fit: cover !important;
+    padding: 0;
+    margin: 0;
+    border-radius: 0;
   }
+
+  &.draggable { cursor: grab; }
+  &.draggable:active { cursor: grabbing; }
+  &.can-touch { touch-action: none; }
 
   // Hide loading indicator when image has loaded
   // Hide image upon an error loading it
@@ -334,4 +341,64 @@
   .obsidian-banner-wrapper.has-banner-icon .obsidian-banner-icon {
     position: initial;
   }
+}
+
+// The image is clipped by the fixed frame. Controls never inherit its transform.
+.obsidian-banner {
+  .banner-crop-tools, .banner-crop-grip {
+    position: absolute;
+    z-index: 2;
+    right: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 32px;
+    border-radius: 9px;
+    background: rgb(20 22 27 / 78%);
+    color: white;
+    box-shadow: 0 1px 5px #0002;
+    backdrop-filter: blur(8px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms;
+    --icon-color: white;
+    --icon-size: 16px;
+  }
+  .banner-crop-tools {
+    top: 10px;
+    padding: 0 4px 0 12px;
+    gap: 6px;
+    font: 12px var(--font-interface);
+    font-variant-numeric: tabular-nums;
+    input[type=range] { width: clamp(64px, 16vw, 128px); margin: 0; cursor: pointer; }
+    span { width: 4ch; text-align: right; }
+    button {
+      width: 26px;
+      height: 26px;
+      background: transparent;
+      padding: 0;
+      box-shadow: none;
+      color: inherit;
+      cursor: pointer;
+      &:hover { background: #ffffff29; }
+    }
+  }
+  .banner-crop-grip {
+    bottom: 10px;
+    width: 32px;
+    cursor: nwse-resize;
+    touch-action: none;
+  }
+  &.loaded:is(:hover, :focus-within, .is-adjusting) {
+    .banner-crop-tools, .banner-crop-grip { opacity: 1; pointer-events: auto; }
+    &.gradient { mask-image: none; }
+  }
+  &:not(.loaded) :is(.banner-crop-tools, .banner-crop-grip) { display: none; }
+}
+@media (hover: none) {
+  .obsidian-banner.loaded .banner-crop-tools { opacity: 1; pointer-events: auto; }
+  .obsidian-banner.loaded.can-touch .banner-crop-grip { opacity: 1; pointer-events: auto; }
+}
+@media print {
+  .obsidian-banner :is(.banner-crop-tools, .banner-crop-grip) { display: none !important; }
 }

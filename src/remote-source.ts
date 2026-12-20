@@ -4,7 +4,8 @@ import type { WorkbenchSettings } from './settings';
 import { FileSystemAdapter, getFrontMatterInfo, parseYaml, type App, type TFile } from 'obsidian';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { bannerFromFrontmatter, bannerLink } from './banner';
+import { noteBanner } from './note-banner';
+import { bannerLink } from './banner';
 import { documentTitle, isPublished, slugFor, uniqueSlugs, writingChannel } from './domain';
 import { assertPublicDocument, isPrivatePath } from './private/policy';
 import { HostedResources, imageHostingApi } from './hosted-resources';
@@ -31,7 +32,7 @@ export async function exportRemoteSources(app: App, files: TFile[], settings: Wo
     const slug = slugFor(file.path, meta.slug);
     const channel = writingChannel(meta.channel);
     const { date, category, description } = publicationMeta(meta, file.stat.mtime);
-    articles.push({ path: file.path, slug, channel, raw, offset: info.contentStart, file, banner: bannerFromFrontmatter(meta),
+    articles.push({ path: file.path, slug, channel, raw, offset: info.contentStart, file, banner: noteBanner(app, file.path, meta),
       header: { title: documentTitle(meta, file.basename), date,
         publish: true, draft: false, slug, ...(channel === 'other' ? {} : { channel }),
         category, description, layout, captions } });
@@ -80,7 +81,7 @@ export async function exportRemoteSources(app: App, files: TFile[], settings: Wo
     if (/!\[\[|data:(?:image|audio|video)\/|(?:file|app):\/\/|\/Users\/|%%/.test(body)) {
       throw new Error('原稿含未解析嵌入、内嵌媒体、本机路径或私有注释，已停止同步。');
     }
-    const fields = { ...header, ...(banner ? { banner: await image(bannerLink(banner.source)), banner_x: banner.x, banner_y: banner.y, banner_icon: banner.icon } : {}) };
+    const fields = { ...header, ...(banner ? { banner: await image(bannerLink(banner.source)), banner_x: banner.x, banner_y: banner.y, banner_zoom: banner.zoom, banner_icon: banner.icon } : {}) };
     const yaml = Object.entries(fields).filter(([, v]) => v !== undefined).map(([k, v]) => k + ': ' + JSON.stringify(v)).join('\n');
     output.set(slug + '.md', `---\n${yaml}\n---\n${body}`);
   }

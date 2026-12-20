@@ -1,3 +1,4 @@
+import type { Crop } from '../Crop';
 import { editorViewField, parseYaml } from 'obsidian';
 import { EditorView, PluginValue, ViewPlugin, ViewUpdate } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
@@ -19,11 +20,16 @@ const getFrontmatter = (state: EditorState): Record<string, string | number | bo
 
 const getViewPlugin = (plugin: BannersPlugin) => ViewPlugin.fromClass(class BannerPV implements PluginValue {
   private slot: HTMLElement | null = null;
+  private sync: (crop: Crop) => void = () => {};
   private signature = '';
   private removeListeners: () => void = () => {};
   private observer: MutationObserver;
 
+  private readonly refreshLayout: () => void;
+
   constructor(view: EditorView) {
+    this.refreshLayout = () => this.refresh(view);
+    plugin.metaManager.changes.addEventListener('change', this.refreshLayout);
     this.refresh(view);
     this.observer = new MutationObserver(() => {
       if (!this.slot) return;
@@ -41,10 +47,13 @@ const getViewPlugin = (plugin: BannersPlugin) => ViewPlugin.fromClass(class Bann
 
   private refresh(view: EditorView): void {
     const file = view.state.field(editorViewField).file;
-    const data = plugin.metaManager.getBannerData(getFrontmatter(view.state));
-    const signature = JSON.stringify([file?.path, data?.src, data?.x, data?.y, data?.icon, data?.lock,
+    const data = plugin.metaManager.getBannerData(getFrontmatter(view.state), file?.path);
+    const signature = JSON.stringify([file?.path, data?.src, plugin.settings.allowMobileDrag, plugin.settings.bannerDragModifier, data?.icon, data?.lock,
       plugin.settings.style, plugin.settings.iconHorizontalAlignment, plugin.settings.iconVerticalAlignment]);
-    if (signature === this.signature && this.slot?.isConnected) return;
+    if (signature === this.signature && this.slot?.isConnected) {
+      if (data.src) this.sync(data);
+      return;
+    }
     this.removeListeners();
     this.slot?.remove();
     this.slot = null;
@@ -58,10 +67,11 @@ const getViewPlugin = (plugin: BannersPlugin) => ViewPlugin.fromClass(class Bann
     if (data.src) {
       const banner = document.createElement('div');
       banner.addClass('obsidian-banner', 'cm6-banner', plugin.settings.style);
-      const [elements, removeListeners] = buildBanner(plugin, data, file.path, banner, view.dom);
+      const [elements, removeListeners, sync] = buildBanner(plugin, data, file.path, banner, view.dom);
       banner.append(...elements);
       slot.append(banner);
       this.removeListeners = removeListeners;
+      this.sync = sync;
     }
     if (data.icon) {
       const icon = document.createElement('div');
@@ -76,6 +86,7 @@ const getViewPlugin = (plugin: BannersPlugin) => ViewPlugin.fromClass(class Bann
   }
 
   destroy(): void {
+    plugin.metaManager.changes.removeEventListener('change', this.refreshLayout);
     this.observer.disconnect();
     this.removeListeners();
     this.slot?.remove();

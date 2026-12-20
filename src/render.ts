@@ -15,7 +15,8 @@ import { prepareFigureExport } from './figures/display';
 import type { WorkbenchSettings } from './settings';
 import { assertPublicDocument, isPrivatePath, hasPrivateReference } from './private/policy';
 import { applyImagePresentation, imagePresentationApi, imagePresentationStyle } from './image-presentation';
-import { bannerFromFrontmatter, bannerLink, insertBanner, removeLiveBanners, type BannerData } from './banner';
+import { noteBanner } from './note-banner';
+import { bannerLink, insertBanner, removeLiveBanners, type BannerData } from './banner';
 import { inlineCardImages } from './link-cards/network';
 import type { HostedResources } from './hosted-resources';
 import { ArchivePublication } from './archives/publish';
@@ -238,7 +239,7 @@ export class DocumentRenderer {
     document.body.append(host);
     try {
       const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter ?? {};
-      const banner = bannerFromFrontmatter(frontmatter);
+      const banner = noteBanner(this.app, file.path, frontmatter);
       const title = documentTitle(frontmatter, file.basename);
       const view = document.createElement('div');
       view.className = 'markdown-preview-view markdown-rendered nw-document';

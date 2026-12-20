@@ -21,6 +21,11 @@ export default class BannersPlugin extends Plugin {
   metaManager: MetaManager;
   readingBanners!: ReadingBanners;
 
+  readonly suiteApi = {
+    version: 1,
+    getBanner: (path: string, meta: Record<string, unknown>) => this.metaManager.forExport(path, meta)
+  };
+
   holdingDragModKey: boolean
 
   async onload() {
@@ -39,7 +44,13 @@ export default class BannersPlugin extends Plugin {
     this.loadCommands();
     this.loadStyles();
     this.loadListeners();
-    this.loadPrecheck();
+    this.registerEvent(this.workspace.on('file-open', () => this.readingBanners.schedule()));
+    this.registerEvent(this.workspace.on('file-menu', (menu, file) => {
+      if (file instanceof TFile && file.extension === 'md') {
+        menu.addItem(item => item.setIcon('image').setTitle('选择横幅图片')
+          .onClick(() => new LocalImageModal(this, file).open()));
+      }
+    }));
     this.readingBanners.start();
     this.registerEvent(this.metadataCache.on('changed', () => this.readingBanners.schedule()));
 
@@ -82,7 +93,7 @@ export default class BannersPlugin extends Plugin {
   loadCommands() {
     this.addCommand({
       id: 'banners:addBanner',
-      name: 'Add/Change banner with local image',
+      name: '选择或更换横幅图片',
       checkCallback: (checking) => {
         const file = this.workspace.getActiveFile();
         if (checking) { return !!file }
@@ -92,7 +103,7 @@ export default class BannersPlugin extends Plugin {
 
     this.addCommand({
       id: 'banners:addIcon',
-      name: 'Add/Change emoji icon',
+      name: '选择或更换横幅图标',
       checkCallback: (checking) => {
         const file = this.workspace.getActiveFile();
         if (checking) { return !!file }
@@ -102,7 +113,7 @@ export default class BannersPlugin extends Plugin {
 
     this.addCommand({
       id: 'banners:pasteBanner',
-      name: 'Paste banner from clipboard',
+      name: '从剪贴板粘贴横幅图片网址',
       checkCallback: (checking) => {
         const file = this.workspace.getActiveFile();
         if (checking) { return !!file }
@@ -112,17 +123,17 @@ export default class BannersPlugin extends Plugin {
 
     this.addCommand({
       id: 'banners:lockBanner',
-      name: 'Lock/Unlock banner position',
+      name: '锁定或解锁横幅构图',
       checkCallback: (checking) => {
         const file = this.workspace.getActiveFile();
-        if (checking) { return !!file }
+        if (checking) { return !!file && !!this.metaManager.getBannerDataFromFile(file).src }
         this.toggleBannerLock(file);
       }
     })
 
     this.addCommand({
       id: 'banners:removeBanner',
-      name: 'Remove banner',
+      name: '移除横幅图片',
       checkCallback: (checking) => {
         const file = this.workspace.getActiveFile();
         if (checking) {
@@ -135,7 +146,7 @@ export default class BannersPlugin extends Plugin {
 
     this.addCommand({
       id: 'banners:removeIcon',
-      name: 'Remove icon',
+      name: '移除横幅图标',
       checkCallback: (checking) => {
         const file = this.workspace.getActiveFile();
         if (checking) {
@@ -151,17 +162,6 @@ export default class BannersPlugin extends Plugin {
     document.documentElement.style.setProperty('--banner-height', `${this.getSettingValue('height')}px`);
     document.documentElement.style.setProperty('--banner-internal-embed-height', `${this.getSettingValue('internalEmbedHeight')}px`);
     document.documentElement.style.setProperty('--banner-preview-embed-height', `${this.getSettingValue('previewEmbedHeight')}px`);
-  }
-
-  loadPrecheck() {
-    // Wrap banner source in quotes to prevent errors later in CM6 extension
-    const files = this.workspace.getLeavesOfType('markdown').map((leaf) => (leaf.view as MarkdownView).file);
-    const uniqueFiles = [...new Set(files)];
-    uniqueFiles.forEach((file) => this.lintBannerSource(file));
-    this.registerEvent(this.workspace.on('file-open', (file) => {
-      void this.lintBannerSource(file);
-      this.readingBanners.schedule();
-    }));
   }
 
   unloadListeners() {
@@ -227,51 +227,41 @@ export default class BannersPlugin extends Plugin {
   async pasteBanner(file: TFile) {
     const clipboard = await navigator.clipboard.readText();
     if (!isURL(clipboard)) {
-      new Notice('Your clipboard didn\'t had a valid URL! Please try again (and check the console if you wanna debug).');
-      console.error({ clipboard });
+      new Notice('请先复制图片网址。');
     } else {
-      await this.metaManager.upsertBannerData(file, { src: `"${clipboard}"` });
-      new Notice('Pasted a new banner!');
+      await this.metaManager.upsertBannerData(file, { src: clipboard });
+      new Notice('已更换横幅图片');
     }
   }
 
   // Helper to apply grab cursor for banner images
   // TODO: This feels fragile, perhaps look for a better way
   toggleBannerCursor = (val: boolean) => {
-    document.querySelectorAll('.banner-image').forEach((el) => el.toggleClass('draggable', val));
+    document.querySelectorAll('.obsidian-banner.can-adjust').forEach((el) => el.toggleClass('draggable', val));
   }
 
   // Helper to toggle banner position locking
   async toggleBannerLock(file: TFile) {
     const { lock = false } = this.metaManager.getBannerDataFromFile(file);
     if (lock) {
-      await this.metaManager.removeBannerData(file, 'lock');
-      new Notice(`Unlocked banner position for ${file.name}!`);
+      await this.metaManager.upsertBannerData(file, { lock: false });
+      new Notice(`横幅已解锁`);
     } else {
       await this.metaManager.upsertBannerData(file, { lock: true });
-      new Notice(`Locked banner position for ${file.name}!`);
+      new Notice(`横幅已锁定`);
     }
   }
 
   // Helper to remove banner
   async removeBanner(file: TFile) {
-    await this.metaManager.removeBannerData(file, ['src', 'x', 'y', 'lock']);
-    new Notice(`Removed banner for ${file.name}!`);
+    await this.metaManager.upsertBannerData(file, { src: '' });
+    new Notice(`已移除横幅图片`);
   }
 
   // Helper to remove banner icon
   async removeIcon(file: TFile) {
-    await this.metaManager.removeBannerData(file, 'icon');
-    new Notice(`Removed banner icon for ${file.name}!`);
-  }
-
-  // Helper to wrap banner source in quotes if not already (Patch for previous versions)
-  async lintBannerSource(file: TFile) {
-    if (!file) { return }
-    const { src } = this.metaManager.getBannerDataFromFile(file) ?? {};
-    if (src && typeof src === 'string') {
-      await this.metaManager.upsertBannerData(file, { src: `"${src}"` });
-    }
+    await this.metaManager.upsertBannerData(file, { icon: '' });
+    new Notice(`已移除横幅图标`);
   }
 
   // Helper to get setting value (or the default setting value if not set)
