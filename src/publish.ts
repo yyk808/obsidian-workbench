@@ -1,3 +1,4 @@
+import { protectionTags } from './protections';
 import { publicationMeta } from './publication-meta';
 import { apiVersion, App, FileSystemAdapter, TFile } from 'obsidian';
 import * as fs from 'node:fs/promises';
@@ -50,7 +51,7 @@ export class SitePublisher {
       const { description, ...publication } = publicationMeta(meta, file.stat.mtime);
       return {
         file, path: file.path, slug: slugFor(file.path, meta.slug), channel: writingChannel(meta.channel),
-        publication, description
+        publication, description, protect: protectionTags(meta.protect)
       };
     });
     uniqueSlugs(articles);
@@ -82,7 +83,7 @@ export class SitePublisher {
         const { file, channel, body, publication } = article;
         onProgress(`${i + 1}/${planned.length} · ${body.html === undefined ? '渲染' : '复用'} · ${file.basename}`);
         const options: RenderOptions = {
-          body, publication, hostedResources, published: publicSlugs,
+          body, publication: { ...publication, slug: article.slug, protect: article.protect }, hostedResources, published: publicSlugs,
           siteStylesheet: SITE_STYLESHEET, articleStylesheet: ARTICLE_STYLESHEET
         };
         if (channel !== 'hidden') {

@@ -1,7 +1,7 @@
 import { AbstractInputSuggest, getAllTags, Notice, setIcon, type App, type EventRef, type Plugin } from 'obsidian';
 import { isPrivatePath } from '../private/policy';
 import { availableTags, booleanChoices, channelChoices, tagHistory, tagIdentity, tagList, type TagChoice } from './model';
-import { choiceControl } from './controls';
+import { choiceControl, protectionControl } from './controls';
 import { compatibleRegistry, patchPropertyWidgets, type PropertyContext, type PropertyControl, type PropertyRegistry, type PropertyWidget } from './native';
 
 class TagHistorySuggest extends AbstractInputSuggest<TagChoice> {
@@ -51,6 +51,7 @@ export class PropertyEnhancements {
     this.registry = registry;
     this.restore = patchPropertyWidgets(registry, (widget, original, container, value, context) => {
       if (isPrivatePath(context.sourcePath)) return;
+      if (context.key === 'protect') return protectionControl(container, context, value);
       if (context.key === 'channel') return choiceControl(container, context, 'channel', channelChoices(value));
       if (context.key === 'publish' || context.key === 'draft' || widget.type === 'checkbox' || typeof value === 'boolean') {
         return choiceControl(container, context, 'boolean', booleanChoices(value));
@@ -64,7 +65,7 @@ export class PropertyEnhancements {
 
   private refresh(): void {
     if (!this.registry) return;
-    for (const key of new Set([...Object.keys(this.registry.properties), 'publish', 'draft', 'channel', 'tags'])) {
+    for (const key of new Set([...Object.keys(this.registry.properties), 'publish', 'draft', 'channel', 'tags', 'protect'])) {
       this.registry.trigger('changed', key);
     }
   }

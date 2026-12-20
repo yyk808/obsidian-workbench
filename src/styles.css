@@ -97,3 +97,5 @@ body.notes-workbench .nw-table-resize-row, body.notes-workbench .nw-table-resize
 .nw-archive-tabs [aria-pressed=true]{background:var(--interactive-accent);color:var(--text-on-accent)}
 .nw-archive-link{font-size:.8em;margin-inline-start:.5em;white-space:nowrap;color:var(--text-accent)}
 .nw-archive-edit{width:min(1100px,95vw)!important}.nw-archive-edit iframe{width:100%;height:60vh;border:1px solid var(--background-modifier-border);background:#fff}
+.nw-property-protect { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.nw-property-protect label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-size: var(--font-ui-small); }

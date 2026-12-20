@@ -1,3 +1,4 @@
+import { protections, protectionTags, type Protection } from '../protections';
 import type { ChoiceModel } from './model';
 import type { PropertyContext, PropertyControl } from './native';
 
@@ -29,4 +30,27 @@ export function choiceControl(container: HTMLElement, context: PropertyContext, 
   });
   container.append(select);
   return { focus: () => select.focus() };
+}
+
+// Leave unsupported values in the native editor for correction, never silently drop tags.
+export function protectionControl(container: HTMLElement, context: PropertyContext, value: unknown): PropertyControl | undefined {
+  let selected: Protection[];
+  try { selected = protectionTags(value); } catch { return; }
+  const doc = container.ownerDocument;
+  const group = doc.createElement('div');
+  group.className = 'nw-property-protect';
+  const inputs = (Object.keys(protections) as Protection[]).map(tag => {
+    const label = doc.createElement('label');
+    label.title = protections[tag].label;
+    const input = doc.createElement('input');
+    input.type = 'checkbox';
+    input.value = tag;
+    input.checked = selected.includes(tag);
+    input.addEventListener('change', () => context.onChange(inputs.filter(el => el.checked).map(el => el.value)));
+    label.append(input, tag);
+    group.append(label);
+    return input;
+  });
+  container.append(group);
+  return { focus: () => inputs[0].focus() };
 }

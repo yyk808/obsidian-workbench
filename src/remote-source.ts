@@ -1,3 +1,4 @@
+import { protectionTags } from './protections';
 import { publicationMeta, publicLayout } from './publication-meta';
 import { imagePresentationApi, publicCaptions } from './image-presentation';
 import type { WorkbenchSettings } from './settings';
@@ -31,11 +32,12 @@ export async function exportRemoteSources(app: App, files: TFile[], settings: Wo
     if (!file.path.startsWith('10 Source/') || !isPublished(meta)) throw new Error('发布属性已变更，请在索引更新后重试。');
     const slug = slugFor(file.path, meta.slug);
     const channel = writingChannel(meta.channel);
+    const protect = protectionTags(meta.protect);
     const { date, category, description } = publicationMeta(meta, file.stat.mtime);
     articles.push({ path: file.path, slug, channel, raw, offset: info.contentStart, file, banner: noteBanner(app, file.path, meta),
       header: { title: documentTitle(meta, file.basename), date,
         publish: true, draft: false, slug, ...(channel === 'other' ? {} : { channel }),
-        category, description, layout, captions } });
+        category, description, layout, captions, ...(protect.length ? { protect } : {}) } });
   }
   uniqueSlugs(articles);
   const visible = new Map(articles.filter(a => a.channel !== 'hidden').map(a => [a.path, a.slug]));

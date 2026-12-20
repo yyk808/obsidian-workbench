@@ -41,6 +41,8 @@ try:
     native = wait('''(async()=>{const t=window.__templateSmoke;for(const path of t.paths){const file=app.vault.getFileByPath(path);if(file&&(await app.vault.read(file)).includes('draft: true'))return path}return false})()''')
     report['native_new_note'] = ev('''(async()=>{const file=app.vault.getFileByPath(''' + json.dumps(native) + ''');const text=await app.vault.read(file);return text.includes('title: '+JSON.stringify(file.basename))&&!text.includes('{{')&&text.split('publish: false').length===2})()''')
     assert report['native_new_note'], report
+    report['protection_off_by_default'] = ev('''(async()=>{const file=app.vault.getFileByPath(''' + json.dumps(native) + ''');const text=await app.vault.read(file);return text.split('protect: []').length===2})()''')
+    assert report['protection_off_by_default'], report
 
     ev('app.commands.executeCommandById("notes-workbench:new-draft")')
     ev('''(()=>{const modal=[...document.querySelectorAll('.modal')].find(m=>m.querySelector('.modal-title')?.textContent==='新建文稿');window.__templateSmoke.modal=modal;const input=modal.querySelector('input');input.value=''' + json.dumps(draft_title) + ''';input.dispatchEvent(new Event('input',{bubbles:true}));[...modal.querySelectorAll('button')].find(b=>b.textContent==='开始写作').click();return true})()''')

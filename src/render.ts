@@ -1,3 +1,4 @@
+import { protectArticle, type Protection } from './protections';
 import { variableStyle } from './publication-meta';
 /**
  * Full-document rendering and stylesheet collection adapted from
@@ -37,7 +38,7 @@ export interface RenderOptions {
   archives?: ArchivePublication;
   hostedResources?: HostedResources;
   published?: Map<string, string>;
-  publication?: { date: string; category?: string };
+  publication?: { date: string; category?: string; slug: string; protect: Protection[] };
   navigation?: string;
   siteStylesheet?: string;
   articleStylesheet?: string;
@@ -311,6 +312,8 @@ export class DocumentRenderer {
       this.rewriteLinks(view, file, options);
       await (options.archives ?? new ArchivePublication((this.app as any).plugins?.plugins?.['notes-workbench']?.archives?.store)).collect(view);
       sanitizeDocument(view);
+      const protectionStyle = options.publication
+        ? await protectArticle(view, options.publication.slug, options.publication.protect) : '';
       // Published articles use one shared, cacheable stylesheet. Standalone
       // HTML and PDF exports still capture the active Obsidian appearance.
       let inlineStyle = '';
@@ -335,10 +338,10 @@ export class DocumentRenderer {
       const articleStyle = variableStyle(this.settings) + imagePresentationStyle(captions);
       const runtimeTag = interactive ? options.siteStylesheet ? '<script src="/writing/widgets.js" defer></script>' : `<script>${widgetScript.replace(/<\/script/gi, '<\\/script')}</script>` : '';
       const channelAttributes = options.siteChannel ? ` data-channel="${options.siteChannel}" data-art="${options.siteChannel === 'essay' ? 'essay' : 'geometry'}"` : '';
-      const html = `<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${escapeHtml(title)}</title>${siteHead}${inlineStyle}${siteStyle}${runtimeTag}</head><body class="${escapeHtml(classesOut.join(' '))}" style="${escapeHtml(articleStyle)}"${channelAttributes}>${options.navigation ?? ''}${view.outerHTML}${options.siteFooter ?? ''}</body></html>`;
+      const html = `<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${escapeHtml(title)}</title>${siteHead}${inlineStyle}${siteStyle}${runtimeTag}</head><body class="${escapeHtml(classesOut.join(' '))}" style="${escapeHtml(articleStyle)}"${channelAttributes}>${options.navigation ?? ''}${protectionStyle}${view.outerHTML}${options.siteFooter ?? ''}</body></html>`;
       const articleView = view.cloneNode(true) as HTMLElement;
       articleView.removeAttribute('id');
-      return { title, html, articleHtml: articleView.outerHTML, articleStyle, imageCaptions: Boolean(captions?.enabled), warnings: [...new Set(warnings)], sourcePath: file.path };
+      return { title, html, articleHtml: protectionStyle + articleView.outerHTML, articleStyle, imageCaptions: Boolean(captions?.enabled), warnings: [...new Set(warnings)], sourcePath: file.path };
     } finally {
       component.unload(); host.remove();
     }

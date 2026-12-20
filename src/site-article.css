@@ -76,3 +76,31 @@ body.nw-site-article .nw-document .task-list-item-checkbox { margin-inline-end: 
 body.nw-site-article .nw-document .footnotes { margin-top: 3em; padding-top: 1em; border-top: 1px solid var(--background-modifier-border); font-size: .85em; }
 body.nw-site-article .nw-document .footnotes ol { padding-inline-start: 1.4em; }
 body.nw-site-article .nw-document .image-embed img { display: block; height: auto; max-width: 100%; }
+
+/* Keep the notice out of the byline layout, even on narrow screens. */
+.nw-protection {
+  display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -6px;
+  padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted);
+  -webkit-tap-highlight-color: transparent;
+}
+.nw-protection:is(:hover, :focus-visible, :has(+ :popover-open)) {
+  color: var(--accent); background: var(--background-secondary);
+}
+#nw-protection-notice {
+  position: fixed; inset: auto 0 1.5rem; margin: 0 auto;
+  width: max-content; max-width: calc(100vw - 24px); padding: 4px 10px;
+  background: var(--ink); color: var(--paper); border: 0; border-radius: 8px;
+  font: 13px/1.4 var(--sans); box-shadow: 0 2px 8px #0002;
+}
+@supports (position-area: bottom) {
+  #nw-protection-notice {
+    inset: auto; position-area: bottom; position-try-fallbacks: flip-block;
+    margin: 3px 12px;
+  }
+}
+@supports not selector(:popover-open) {
+  .nw-protection:not(:focus) + #nw-protection-notice { display: none; }
+}
+@media print {
+  .nw-protection, #nw-protection-notice { display: none; }
+}

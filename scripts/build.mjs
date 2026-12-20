@@ -15,7 +15,7 @@ const result = await build({
   target: 'es2022', outfile: 'dist/main.js', sourcemap: false,
   metafile: true,
   external: ['@codemirror/state', '@codemirror/view', 'obsidian', 'electron', 'node:crypto', 'node:fs/promises', 'node:path', 'node:url'],
-  loader: { '.css': 'text', '.html': 'text', '.txt': 'text' },
+  loader: { '.css': 'text', '.woff2': 'binary', '': 'text', '.html': 'text', '.txt': 'text' },
   plugins: [{ name: 'archive-capture-runtime', setup(builder) {
     builder.onResolve({ filter: /^archive-singlefile-runtime$/ }, () => ({ path: 'singlefile', namespace: 'capture' }));
     builder.onLoad({ filter: /.*/, namespace: 'capture' }, () => ({ contents: captureRuntime.outputFiles[0].text, loader: 'text' }));
