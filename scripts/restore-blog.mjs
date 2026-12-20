@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { siteInputs } from './blog-files.mjs';
 import { root } from './suite.mjs';
 
 const privateRepo = join(root, '../.blog');
@@ -10,8 +11,7 @@ const local = join(root, '../30 Release/32 Hugo');
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 if (git(privateRepo, 'rev-parse', '--show-toplevel') !== join(root, '..') ||
     await realpath(privateRepo) !== privateRepo) throw new Error('请先检出含 .blog 的私有仓库。');
-const paths = git(privateRepo, 'ls-files', '-z', '--', 'themes/geometry-notes', 'src/worker.mjs',
-  'src/margin-art.mjs', 'hugo.toml', 'content/cv.md', 'wrangler.jsonc').split('\0').filter(Boolean);
+const paths = git(privateRepo, 'ls-files', '-z', '--', ...siteInputs).split('\0').filter(Boolean);
 if (!paths.includes('src/worker.mjs') || !paths.includes('themes/geometry-notes/layouts/index.html')) {
   throw new Error('私有仓库缺少站点源码。');
 }

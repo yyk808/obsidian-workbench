@@ -3,6 +3,9 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
+// Git pathspecs for the local Hugo copy. Only check:blog also compares plugin sources.
+export const siteInputs = ['themes', 'src', 'hugo.toml', 'wrangler.jsonc', 'content/cv.md'];
+
 export const hash = value => createHash('sha256').update(value).digest('hex');
 
 export function fingerprint(paths) {

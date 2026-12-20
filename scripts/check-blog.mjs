@@ -1,13 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { siteInputs } from './blog-files.mjs';
 import { root } from './suite.mjs';
 
 // Restrict the comparison to existing, tracked build inputs. Never copy anything from the vault.
 const repo = path.join(root, '../.blog');
 const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
 if (git('rev-parse', '--show-toplevel').trim() !== path.resolve(root, '..')) throw new Error('需要私有主仓库中的 .blog 目录。');
-const files = git('ls-files', '-z', '--', 'workbench', 'themes', 'src', 'hugo.toml', 'wrangler.jsonc', 'content/cv.md')
+const files = git('ls-files', '-z', '--', 'workbench', ...siteInputs)
   .split('\0').filter(name => name && name !== 'workbench/entry.ts');
 for (const required of ['workbench/domain.ts', 'themes/geometry-notes/layouts/index.html', 'src/worker.mjs']) {
   if (!files.includes(required)) throw new Error(`缺失构建输入 ${required}`);

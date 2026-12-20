@@ -186,7 +186,13 @@ export class SitePublisher {
 
   async stageExistingBlog(source: string): Promise<string> {
     const blog = await outputDirectory(this.app, this.blogFolder);
-    await fs.access(path.join(blog, '.git')).catch(() => { throw new Error('现有博客子仓库尚未初始化；本地博客已经生成。'); });
+    // restore:blog creates a Hugo workspace without a nested Git repository.
+    for (const input of ['hugo.toml', 'themes/geometry-notes/layouts/writing/single.html']) {
+      const file = await fs.lstat(path.join(blog, input)).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (!file?.isFile()) throw new Error(`博客缺少 ${input}，请先在工坊运行 npm run restore:blog。`);
+    }
     const manifest = JSON.parse(await fs.readFile(path.join(source, MARKER), 'utf8'));
     if (manifest.generator !== 'notes-workbench') throw new Error('只能同步由写作工坊生成的博客。');
     // Hugo owns every public HTML page; only article data and shared assets are staged.
