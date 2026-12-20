@@ -9,6 +9,7 @@ import documentCss from './document.css';
 import widgetsCss from './widgets.css';
 import { documentBootScript, pageShellPolicy } from './pages';
 import { documentTitle, escapeHtml, headingId, sanitizeDocument, stripFrontmatter } from './domain';
+import { renderSiteCallouts } from './callouts';
 import { tagTypography } from './typography';
 import { prepareTableExport } from './tables/display';
 import { prepareFigureExport } from './figures/display';
@@ -284,9 +285,14 @@ export class DocumentRenderer {
         const tableError = view.querySelector<HTMLElement>('[data-nw-table-error]');
         if (tableError) throw new Error(tableError.dataset.nwTableError);
         view.querySelectorAll('.nw-managed-table .nw-covered-cell').forEach(cell => cell.remove());
-        for (const el of view.querySelectorAll<HTMLElement>('.callout')) {
-          el.classList.remove('is-collapsed');
-          el.querySelector<HTMLElement>('.callout-content')?.style.removeProperty('display');
+        if (options.siteStylesheet) {
+          renderSiteCallouts(view);
+        } else {
+          // Standalone and print snapshots must include folded content.
+          for (const el of view.querySelectorAll<HTMLElement>('.callout')) {
+            el.classList.remove('is-collapsed');
+            el.querySelector<HTMLElement>('.callout-content')?.style.removeProperty('display');
+          }
         }
         for (const child of Array.from(view.children)) {
           const wrapper = document.createElement('div');
