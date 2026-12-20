@@ -55,6 +55,41 @@ test('blog archive normalizes search, combines topic/sort, and restores the orig
   dom.window.close();
 });
 
+test('archive pickers commit a choice, dismiss without changing it, and reset with search', () => {
+  const dom = browser();
+  try {
+    const w = dom.window, d = w.document;
+    const sort = d.querySelector('#writing-sort'), topic = d.querySelector('#writing-topic');
+    const press = key => sort.dispatchEvent(new w.KeyboardEvent('keydown', {key, bubbles:true}));
+    assert.equal(d.querySelector('select'), null);
+    assert.equal(sort.getAttribute('role'), 'combobox');
+    sort.click();
+    press('End');
+    assert.equal(d.getElementById(sort.getAttribute('aria-activedescendant')).textContent, '最早发布');
+    press('Escape');
+    assert.equal(sort.value, 'newest');
+    assert.equal(sort.getAttribute('aria-expanded'), 'false');
+    sort.click(); press('ArrowDown'); press('Enter');
+    assert.equal(sort.textContent, '最早发布');
+    assert.equal(d.querySelector('[data-search-list] h2').textContent, '旧笔记');
+    sort.click(); topic.click();
+    assert.equal(d.querySelectorAll('[role=listbox]:not([hidden])').length, 1);
+    d.querySelector('#writing-topic-options li:last-child').click();
+    assert.equal(topic.textContent, '系统');
+    assert.equal(d.querySelector('#writing-topic-options [aria-selected=true]').textContent, '系统');
+    assert.equal(d.querySelectorAll('.entry:not([hidden])').length, 1);
+    topic.click(); d.querySelector('h1').click();
+    assert.equal(topic.getAttribute('aria-expanded'), 'false');
+    change(w, '#writing-search', 'no match', 'input');
+    d.querySelector('[data-clear-search]').click();
+    assert.equal(topic.textContent, '全部主题');
+    assert.equal(sort.textContent, '最早发布');
+    assert.equal(d.querySelectorAll('.entry:not([hidden])').length, 3);
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('blog empty results recover, while the hidden entry phrase is never stored as search state', () => {
   const dom=browser();const w=dom.window,d=w.document;
   change(w,'#writing-search','missing','input'); assert.equal(d.querySelector('.search-empty').hidden,false);
