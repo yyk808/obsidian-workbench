@@ -48,6 +48,7 @@ export default class NotesWorkbench extends workbenchModule(WorkbenchBase) {
     version: 1,
     isPrivatePath,
     prepareSync: async () => this.prepareSync(),
+    previewSources: () => this.publisher.previewSources(),
     exportSources: async (progress: (message: string) => void) => {
       if (this.busy) throw new Error('正在处理另一项输出或发布任务。');
       this.busy = true;

@@ -104,6 +104,10 @@ export class ImageHosting {
 
   get api(): HostingApi {
     return { version: 1, preserveHDR: this.plugin.settings.preserveHDR,
+      lookup: id => {
+        const asset = this.service.state.assets[id];
+        return asset && currentRemote(asset)?.url;
+      },
       resolve: (...args) => this.service.resolve(...args),
       prepare: (...args) => this.service.prepare(...args),
       complete: (...args) => this.service.complete(...args),

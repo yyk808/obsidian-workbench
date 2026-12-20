@@ -4,7 +4,7 @@ import { apiVersion, App, FileSystemAdapter, TFile } from 'obsidian';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { isPublished, slugFor, uniqueSlugs, writingChannel } from './domain';
-import { exportRemoteSources } from './remote-source';
+import { exportRemoteSources, previewSources } from './remote-source';
 import { PublicationCache } from './publication-cache';
 import { sameTree } from './publication-files';
 import { DocumentRenderer, type RenderOptions } from './render';
@@ -34,6 +34,10 @@ export class SitePublisher {
     return this.app.vault.getMarkdownFiles().filter(file =>
       file.path.startsWith('10 Source/') && !isPrivatePath(file.path) && isPublished(this.app.metadataCache.getFileCache(file)?.frontmatter)
     ).sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  previewSources() {
+    return previewSources(this.app, this.publishedFiles(), this.settings);
   }
 
   exportSources(progress: (message: string) => void, upload = true): Promise<string> {

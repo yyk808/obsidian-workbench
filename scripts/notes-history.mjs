@@ -1,4 +1,4 @@
-import { noteName } from '../src/remote-notes.ts';
+import { blogFile } from '../src/blog-sync.ts';
 
 // An end-to-end diff misses files added and removed between failed pushes.
 export function checkPendingHistory(git, base, head) {
@@ -10,8 +10,8 @@ export function checkPendingHistory(git, base, head) {
     for (let i = 0; i < fields.length - 1; i += 2) {
       const [, mode] = fields[i].split(' ');
       const file = fields[i + 1];
-      if (!['100644', '000000'].includes(mode) || !file.startsWith('.blog/notes/') || !noteName.test(file.slice('.blog/notes/'.length))) {
-        throw new Error('待推送提交包含原稿以外的变更，请先检查。');
+      if (!['100644', '000000'].includes(mode) || !blogFile(file)) {
+        throw new Error('待推送提交包含博客代码和授权原稿以外的变更，或文件类型异常，请先检查。');
       }
     }
   }

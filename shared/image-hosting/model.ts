@@ -29,6 +29,7 @@ export interface HostingState {
 export interface Resolution { urls: Record<string, string>; pending: number; uploaded: number; reused: number; usages: Usage[] }
 export interface HostingApi {
   readonly preserveHDR: boolean;
+  lookup?(id: string): string | undefined;
   convert?(input: PublicationImage & { name: string; mime: string }): Promise<PublicationImage>;
   version: 1;
   resolve(inputs: AssetInput[], upload: boolean, progress?: (text: string) => void): Promise<Resolution>;
